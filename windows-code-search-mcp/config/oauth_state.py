@@ -599,6 +599,25 @@ class PersistentStaticClientOAuthProvider(_PersistentOAuthStateMixin, StaticClie
     def __init__(self, *, storage_path: str | Path, **kwargs) -> None:
         super().__init__(**kwargs)
         self._init_persistence(storage_path)
+        self._sync_static_client_redirect_uris()
+
+    def _sync_static_client_redirect_uris(self) -> None:
+        """Apply the configured redirect allowlist to an existing persisted static client."""
+        client_id = self._pre_registered_client_id
+        client = self.clients.get(client_id) if client_id else None
+        if client is None:
+            return
+
+        redirect_uris = list(self._pre_registered_redirect_uris)
+        if list(client.redirect_uris or []) == redirect_uris:
+            return
+
+        # Revalidate URLs: Pydantic model_copy(update=...) skips field validation.
+        # Keep the existing client credentials, tokens, and session bindings intact.
+        client_data = client.model_dump(mode="json")
+        client_data["redirect_uris"] = redirect_uris
+        self.clients[client_id] = OAuthClientInformationFull.model_validate(client_data)
+        self._persist_state()
 
     @_serialized_oauth_method
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:

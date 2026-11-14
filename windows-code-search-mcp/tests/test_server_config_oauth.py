@@ -24,7 +24,6 @@ class _ModelBase:
             return value
         return cls(**value)
 
-
 class AccessToken(_ModelBase):
     def __init__(self, token: str, client_id: str = "windows", scopes: list[str] | None = None, expires_at=None, resource=None):
         self.token = token
@@ -143,6 +142,13 @@ sys.modules["fastmcp.server.auth.providers.in_memory"] = in_memory_module
 
 
 class StaticClientOAuthProvider(InMemoryOAuthProvider):
+    def __init__(
+        self, *, pre_registered_client_id="", pre_registered_redirect_uris=None, **kwargs
+    ):
+        super().__init__(**kwargs)
+        self._pre_registered_client_id = pre_registered_client_id
+        self._pre_registered_redirect_uris = list(pre_registered_redirect_uris or [])
+
     async def get_client(self, client_id: str):
         return self.clients.get(client_id)
 
@@ -368,6 +374,72 @@ class ResourceStampingTests(unittest.TestCase):
         provider2 = server_config.PersistentInMemoryOAuthProvider(storage_path=self.storage_path)
         self.assertIn(auth_code, provider2._auth_code_resource_map)
         self.assertEqual(provider2._auth_code_resource_map[auth_code], resource)
+
+
+class PersistentStaticClientRedirectTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.storage_path = Path(self.tempdir.name) / "oauth-state.json"
+
+    def _provider(self, redirects):
+        return server_config.PersistentStaticClientOAuthProvider(
+            storage_path=self.storage_path,
+            pre_registered_client_id="shared",
+            pre_registered_redirect_uris=redirects,
+        )
+
+    def test_new_redirect_survives_restart_without_revoking_existing_tokens(self) -> None:
+        original_redirects = [
+            "https://chatgpt.com/connector/oauth/connector",
+            "https://claude.ai/api/mcp/auth_callback",
+        ]
+        google_redirect = (
+            "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-example"
+        )
+        initial = self._provider(original_redirects)
+        initial.clients["shared"] = OAuthClientInformationFull(
+            client_id="shared",
+            redirect_uris=original_redirects,
+            client_secret="previous-secret",
+        )
+        initial.clients["other-client"] = OAuthClientInformationFull(
+            client_id="other-client", redirect_uris=["https://other.test/callback"]
+        )
+        initial.access_tokens["existing-access"] = AccessToken(token="existing-access")
+        initial.refresh_tokens["existing-refresh"] = RefreshToken(token="existing-refresh")
+        initial._access_to_refresh_map["existing-access"] = "existing-refresh"
+        initial._refresh_to_access_map["existing-refresh"] = "existing-access"
+        initial._access_token_session_map["existing-access"] = "chat-existing"
+        initial._persist_state()
+
+        updated_redirects = original_redirects + [google_redirect]
+        updated = self._provider(updated_redirects)
+        self.assertEqual(updated.clients["shared"].redirect_uris, updated_redirects)
+        self.assertEqual(updated.clients["shared"].client_secret, "previous-secret")
+        self.assertIn("other-client", updated.clients)
+        self.assertIn("existing-access", updated.access_tokens)
+        self.assertIn("existing-refresh", updated.refresh_tokens)
+        self.assertEqual(
+            updated.resolve_chat_session_for_access_token("existing-access"),
+            "chat-existing",
+        )
+
+        restarted = self._provider(updated_redirects)
+        self.assertEqual(restarted.clients["shared"].redirect_uris, updated_redirects)
+        self.assertIn("existing-access", restarted.access_tokens)
+
+    def test_configured_redirects_replace_stale_persisted_redirects(self) -> None:
+        initial = self._provider(["https://old.test/callback"])
+        initial.clients["shared"] = OAuthClientInformationFull(
+            client_id="shared", redirect_uris=["https://old.test/callback"]
+        )
+        initial._persist_state()
+
+        updated = self._provider(["https://new.test/callback"])
+        self.assertEqual(
+            updated.clients["shared"].redirect_uris, ["https://new.test/callback"]
+        )
 
 
 if __name__ == "__main__":
