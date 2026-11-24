@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 
 bootstrap = types.ModuleType("bootstrap")
@@ -440,6 +441,36 @@ class PersistentStaticClientRedirectTests(unittest.TestCase):
         self.assertEqual(
             updated.clients["shared"].redirect_uris, ["https://new.test/callback"]
         )
+
+
+class OAuthSecretFileTests(unittest.TestCase):
+    def test_restart_loads_secret_file_without_exported_secret(self):
+        from config.loader import build_config
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "client-secret.txt"
+            path.write_text("existing-client-secret\n", encoding="utf-8-sig")
+            with patch.dict("os.environ", {"OAUTH_ENABLED": "true", "OAUTH_CLIENT_SECRET_FILE": str(path)}, clear=True):
+                config = build_config("127.0.0.1", 8000)
+            self.assertEqual(config.oauth_client_secret, "existing-client-secret")
+
+    def test_explicit_secret_takes_precedence_over_file(self):
+        from config.loader import build_config
+
+        with patch.dict("os.environ", {"OAUTH_CLIENT_SECRET": "explicit-secret", "OAUTH_CLIENT_SECRET_FILE": "missing-file"}, clear=True):
+            self.assertEqual(build_config("127.0.0.1", 8000).oauth_client_secret, "explicit-secret")
+
+    def test_missing_or_empty_secret_file_reports_configuration_error(self):
+        from config.loader import build_config
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "client-secret.txt"
+            with patch.dict("os.environ", {"OAUTH_CLIENT_SECRET_FILE": str(path)}, clear=True):
+                with self.assertRaisesRegex(ValueError, "Cannot read OAUTH_CLIENT_SECRET_FILE"):
+                    build_config("127.0.0.1", 8000)
+                path.write_text("\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "OAUTH_CLIENT_SECRET_FILE is empty"):
+                    build_config("127.0.0.1", 8000)
 
 
 if __name__ == "__main__":

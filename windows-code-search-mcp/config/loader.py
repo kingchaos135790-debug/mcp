@@ -23,6 +23,22 @@ def server_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def load_oauth_client_secret() -> str:
+    secret = os.getenv("OAUTH_CLIENT_SECRET", "").strip()
+    if secret:
+        return secret
+    secret_file = os.getenv("OAUTH_CLIENT_SECRET_FILE", "").strip()
+    if not secret_file:
+        return ""
+    try:
+        secret = Path(secret_file).expanduser().read_text(encoding="utf-8-sig").strip()
+    except (OSError, UnicodeError):
+        raise ValueError("Cannot read OAUTH_CLIENT_SECRET_FILE; check its path, permissions, and UTF-8 encoding") from None
+    if not secret:
+        raise ValueError("OAUTH_CLIENT_SECRET_FILE is empty")
+    return secret
+
+
 def build_config(host: str, port: int) -> Config:
     oauth_base_url = os.getenv("OAUTH_BASE_URL", "").strip()
     if not oauth_base_url:
@@ -46,7 +62,7 @@ def build_config(host: str, port: int) -> Config:
         oauth_base_url=oauth_base_url,
         oauth_required_scopes=parse_list(os.getenv("OAUTH_REQUIRED_SCOPES")),
         oauth_client_id=os.getenv("OAUTH_CLIENT_ID", "").strip(),
-        oauth_client_secret=os.getenv("OAUTH_CLIENT_SECRET", "").strip(),
+        oauth_client_secret=load_oauth_client_secret(),
         oauth_redirect_uris=parse_list(os.getenv("OAUTH_REDIRECT_URIS")),
         oauth_token_endpoint_auth_method=os.getenv(
             "OAUTH_TOKEN_ENDPOINT_AUTH_METHOD",
