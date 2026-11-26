@@ -14,6 +14,7 @@ from server_config import Config, build_auth
 from server_extensions import ServerExtension
 from local_node_runtime import LocalNodeRuntime, _watchdog_enabled  # noqa: F401
 from server_public import PublicServerMixin
+from distributed.node_diagnostics import event_loop_diagnostics
 
 
 logger = logging.getLogger(__name__)
@@ -47,21 +48,22 @@ class ServerApp(PublicServerMixin):
 
     @asynccontextmanager
     async def lifespan(self, app: FastMCP):
-        started = []
-        try:
-            await self._start_core_services()
-            for extension in self.extensions:
-                started.append(extension)
-                await extension.start(self.context)
-            yield
-        finally:
-            with anyio.CancelScope(shield=True):
-                for extension in reversed(started):
-                    try:
-                        await extension.stop(self.context)
-                    except Exception:
-                        logger.exception("Extension cleanup failed: %s", type(extension).__name__)
-                await self._stop_core_services()
+        async with event_loop_diagnostics():
+            started = []
+            try:
+                await self._start_core_services()
+                for extension in self.extensions:
+                    started.append(extension)
+                    await extension.start(self.context)
+                yield
+            finally:
+                with anyio.CancelScope(shield=True):
+                    for extension in reversed(started):
+                        try:
+                            await extension.stop(self.context)
+                        except Exception:
+                            logger.exception("Extension cleanup failed: %s", type(extension).__name__)
+                    await self._stop_core_services()
 
     async def _start_core_services(self) -> None:
         await self.runtime.start()

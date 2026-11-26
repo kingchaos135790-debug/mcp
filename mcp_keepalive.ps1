@@ -77,7 +77,10 @@ function Test-NodeProcess($Process, $Node) {
     if ($null -eq $Process -or $Process.Name -notmatch '^pythonw?\.exe$') { return $false }
     $cmd = [string]$Process.CommandLine
     $port = [regex]::Escape([string]$Node.local_forward_port)
-    return ($cmd.IndexOf($ServerScript, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+    # The supervisor owns recovery even while its child is restarting.
+    $isNodeCommand = ($cmd.IndexOf($ServerScript, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+        $cmd -match '(?i)(?:^|\s)-m\s+distributed\.node_supervisor(?:\s|$)')
+    return ($isNodeCommand -and
         $cmd -match ('(?i)(?:^|\s)--port(?:=|\s+)' + $port + '(?:\s|$)') -and
         $cmd -match '(?i)(?:^|\s)--host(?:=|\s+)127\.0\.0\.1(?:\s|$)')
 }

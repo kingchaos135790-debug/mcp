@@ -86,6 +86,17 @@ Describe 'MCP keepalive safety and identity checks' {
         (Test-NodeProcess $p $node) | Should Be $false
     }
 
+    It 'recognizes the local node supervisor during child recovery' {
+        $node = [pscustomobject]@{ local_forward_port = 18001 }
+        $p = [pscustomobject]@{
+            Name = 'python.exe'
+            CommandLine = 'python.exe -m distributed.node_supervisor --host 127.0.0.1 --port 18001'
+        }
+        (Test-NodeProcess $p $node) | Should Be $true
+        $p.CommandLine = $p.CommandLine.Replace('18001', '18000')
+        (Test-NodeProcess $p $node) | Should Be $false
+    }
+
     It 'requires the local node health response to match the configured identity' {
         $node = [pscustomobject]@{ local_forward_port = 18001; device_id = 'host_node' }
         Mock Invoke-WebRequest { [pscustomobject]@{ StatusCode = 200; Content = '{"role":"node","device_id":"host_node"}' } }

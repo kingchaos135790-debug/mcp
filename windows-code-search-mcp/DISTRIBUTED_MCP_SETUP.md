@@ -191,3 +191,28 @@ Before connecting the public gateway, check both physical nodes:
 If SSH fails, check the known host key, key authentication, username, sshd availability and
 local port ownership. An identity mismatch means the configured ID does not match
 `MCP_DEVICE_ID`, or the forward points at the wrong node. Fix it rather than bypassing the check.
+
+## Automatic node recovery
+
+Node launchers now supervise the private HTTP server in a separate process. Every 15
+seconds the supervisor probes the loopback identity endpoint (5-second timeout).
+Three consecutive failed probes restart only the owned node process tree; the gateway
+and its SSH tunnel stay running. Before the first successful probe, each child gets a
+90-second startup grace period. Repeated startup failures exit after three attempts;
+the existing scheduled-task restart policy can then apply. A 5-second delay separates
+restarts. In-flight requests can be interrupted; the gateway does not replay them.
+
+Windows job objects contain each child and its descendants; stopping the launcher
+also closes the job, so a child cannot remain behind as an orphan. The supervisor
+refuses to start if another listener already owns the port. Gateway keepalive recognizes
+the local supervisor and does not compete with it.
+
+The launcher retains timestamped `*-watchdog-*.log` (probe failures, restart reason,
+process accounting) and `*-trace-*.log` (thread stacks if the event loop stalls for
+25 seconds). These are independent of the child stdout pipeline. No HTTP response
+bodies or credentials are included in watchdog probe logs. Set
+`MCP_NODE_WATCHDOG_ENABLED=false` to disable supervision for debugging, or override
+`MCP_NODE_WATCHDOG_INTERVAL_SECONDS`, `MCP_NODE_WATCHDOG_TIMEOUT_SECONDS`,
+`MCP_NODE_WATCHDOG_FAILURES`, `MCP_NODE_WATCHDOG_STARTUP_GRACE_SECONDS` and
+`MCP_NODE_WATCHDOG_RESTART_DELAY_SECONDS` before launching. Stop and relaunch an
+existing node once to activate the new supervisor.

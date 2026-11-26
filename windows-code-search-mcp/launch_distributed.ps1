@@ -33,7 +33,7 @@ if (-not [int]::TryParse($env:MCP_LOG_KEEP_COUNT, [ref]$keepCount) -or $keepCoun
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $stdioLog = Join-Path $env:MCP_LOG_DIR "$LogPrefix-stdio-$stamp.log"
 $env:MCP_RUNTIME_LOG = Join-Path $env:MCP_LOG_DIR "$LogPrefix-runtime-$stamp.log"
-foreach ($kind in @('stdio','runtime')) {
+foreach ($kind in @('stdio','runtime','watchdog','trace')) {
     Get-ChildItem -LiteralPath $env:MCP_LOG_DIR -Filter "$LogPrefix-$kind-*.log" |
         Sort-Object LastWriteTime -Descending | Select-Object -Skip ($keepCount - 1) |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
@@ -45,7 +45,13 @@ $ErrorActionPreference = 'Continue'
     Tee-Object -FilePath $stdioLog -Append
 $exitCode = $LASTEXITCODE
 if ($exitCode -ne 0 -or $CheckOnly) { exit $exitCode }
-& $PythonExe (Join-Path $projectRoot 'server.py') --transport streamable-http --host $BindHost --port $Port 2>&1 |
+$serverArgs = @((Join-Path $projectRoot 'server.py'), '--transport', 'streamable-http', '--host', $BindHost, '--port', $Port)
+if ($Role -eq 'node' -and $env:MCP_NODE_WATCHDOG_ENABLED -ne 'false') {
+    $serverArgs = @('-m', 'distributed.node_supervisor', '--host', $BindHost, '--port', $Port,
+        '--log-path', (Join-Path $env:MCP_LOG_DIR "$LogPrefix-watchdog-$stamp.log"),
+        '--trace-path', (Join-Path $env:MCP_LOG_DIR "$LogPrefix-trace-$stamp.log"))
+}
+& $PythonExe @serverArgs 2>&1 |
     ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } |
     Tee-Object -FilePath $stdioLog -Append
 $exitCode = $LASTEXITCODE
