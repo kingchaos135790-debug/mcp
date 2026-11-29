@@ -24,10 +24,11 @@ def _sha256_text(content: str) -> str:
     return hashlib.sha256(normalize_vscode_text(content).encode("utf-8")).hexdigest()
 
 
-def _add_block_hash(payload: dict[str, object]) -> dict[str, object]:
+def _add_block_hash(payload: dict[str, object], *, include_hint: bool = True) -> dict[str, object]:
     content = normalize_vscode_text(str(payload.get("content", "")))
     payload["contentSha256"] = _sha256_text(content)
-    payload["expectedSha256Hint"] = "Pass contentSha256 as expected_sha256 to replace_range_or_anchor for compact guarded range edits."
+    if include_hint:
+        payload["expectedSha256Hint"] = "Pass contentSha256 as expected_sha256 to replace_range_or_anchor for compact guarded range edits."
     return payload
 
 
@@ -439,28 +440,35 @@ def apply_replace_range_or_anchor(
     return result
 
 
+def _format_read_payload(payload: dict[str, object], include_lines: bool) -> dict[str, object]:
+    _add_block_hash(payload, include_hint=include_lines)
+    if include_lines:
+        payload["anchorEditHint"] = "Use the fresh range to derive expected_text, anchors, or expected_sha256 for replace_range_or_anchor."
+    else:
+        payload.pop("lines", None)
+    return payload
+
+
 class FileEditExtension:
     def register(self, mcp: FastMCP, context: ServerContext) -> None:
         @mcp.tool(
             name="get_file_range",
-            description="Read a file on disk with numbered lines so MCP clients can inspect exact ranges and prepare safe direct-on-disk edits.",
+            description="Read exact source once. Lines are numbered from startLine; pass contentSha256 as expected_sha256 for guarded edits of that range. include_lines=true restores the legacy numbered array and hints.",
             annotations=ToolAnnotations(title="get_file_range", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
         )
-        def get_file_range(file_path: str = "", start_line: int = 1, end_line: int = 0, context_before: int = 0, context_after: int = 0, repo_root: str = "") -> str:
+        def get_file_range(file_path: str = "", start_line: int = 1, end_line: int = 0, context_before: int = 0, context_after: int = 0, repo_root: str = "", include_lines: bool = False) -> str:
             resolved = resolve_direct_file_path(file_path, repo_root=repo_root)
             payload = read_numbered_file_range(resolved, start_line=start_line, end_line=end_line, context_before=context_before, context_after=context_after)
             payload["repoRoot"] = str(Path(repo_root).expanduser().resolve()) if repo_root.strip() else ""
             payload["directFileRead"] = True
-            payload["anchorEditHint"] = "Use this fresh range to derive expected_text, anchors, or expected_sha256 for replace_range_or_anchor."
-            _add_block_hash(payload)
-            return format_tool_result(payload)
+            return format_tool_result(_format_read_payload(payload, include_lines))
 
         @mcp.tool(
             name="get_multiple_file_ranges",
-            description="Read multiple files on disk with numbered lines so MCP clients can inspect several exact ranges and prepare coordinated direct-on-disk edits.",
+            description="Read multiple exact source ranges once. Each startLine identifies the first line; contentSha256 guards edits. include_lines=true restores legacy numbered arrays and hints.",
             annotations=ToolAnnotations(title="get_multiple_file_ranges", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
         )
-        def get_multiple_file_ranges(files_json: str = "", repo_root: str = "") -> str:
+        def get_multiple_file_ranges(files_json: str = "", repo_root: str = "", include_lines: bool = False) -> str:
             try:
                 parsed = json.loads(files_json)
             except json.JSONDecodeError as exc:
@@ -485,9 +493,7 @@ class FileEditExtension:
                 )
                 payload["repoRoot"] = str(Path(item_repo_root).expanduser().resolve()) if item_repo_root.strip() else ""
                 payload["directFileRead"] = True
-                payload["anchorEditHint"] = "Use each fresh range to derive expected_text, anchors, or expected_sha256 for replace_range_or_anchor."
-                _add_block_hash(payload)
-                results.append(payload)
+                results.append(_format_read_payload(payload, include_lines))
             return format_tool_result({"repoRoot": str(Path(repo_root).expanduser().resolve()) if repo_root.strip() else "", "count": len(results), "files": results, "directFileRead": True})
 
         @mcp.tool(

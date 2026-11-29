@@ -38,6 +38,7 @@ sys.modules["session_context"] = session_context
 
 utils_search_normalization = types.ModuleType("utils.search_normalization")
 utils_search_normalization.normalize_search_result = lambda value: value
+utils_search_normalization.coerce_line_number = lambda value: value if isinstance(value, int) and value > 0 else None
 sys.modules["utils.search_normalization"] = utils_search_normalization
 
 extensions_common = types.ModuleType("extensions.common")
@@ -442,7 +443,10 @@ class SearchRerankTests(unittest.TestCase):
                 "alpha",
                 limit=8,
                 repo="mcp",
+                response_mode="debug",
             )
+            compact = mcp_instance.tools["hybrid_code_search"]["func"]("alpha", limit=8, repo="mcp")
+            batch = mcp_instance.tools["batch_code_search"]["func"](["alpha", "alpha"], limit=8, repo="mcp")
         finally:
             search_module.run_engine_tool = original_run_engine_tool
 
@@ -456,6 +460,12 @@ class SearchRerankTests(unittest.TestCase):
         self.assertIn("[truncated ", result["gitnexus"][0]["content"])
         self.assertLess(len(result["gitnexus"][0]["content"]), len(long_text))
         self.assertLess(len(json.dumps(result)), 30_000)
+        self.assertNotIn("gitnexus", compact)
+        self.assertNotIn("lexical", compact)
+        self.assertEqual(len(compact["exact_matches"]) + len(compact["fused"]), 8)
+        self.assertLess(len(json.dumps(compact)), len(json.dumps(result)))
+        self.assertEqual(batch["queries"], ["alpha"])
+        self.assertEqual(len(batch["results"]), 8)
 
     def test_server_health_compaction_removes_large_repository_details(self) -> None:
         result = {

@@ -20,6 +20,8 @@ from utils.search_response import (
     compact_server_health as _compact_server_health,
 )
 
+from utils.search_selection import batch_search, select_search_hits, validate_search_options
+
 from .common import format_tool_result, run_engine_tool
 
 
@@ -435,7 +437,7 @@ class SearchExtension:
     def register(self, mcp: FastMCP, context: ServerContext) -> None:
         @mcp.tool(
             name="hybrid_code_search",
-            description="Combine GitNexus graph search with ripgrep or local lexical search.",
+            description="Search GitNexus and lexical code indexes. Compact (default) returns unique ranked hits; context includes longer snippets; debug retains raw sections.",
             annotations=ToolAnnotations(
                 title="hybrid_code_search",
                 readOnlyHint=True,
@@ -444,13 +446,35 @@ class SearchExtension:
                 openWorldHint=False,
             ),
         )
-        def hybrid_code_search(query: str, limit: int = 8, repo: str = "") -> str:
-            limit = max(1, limit)
+        def hybrid_code_search(query: str, limit: int = 8, repo: str = "", response_mode: str = "compact") -> str:
+            validate_search_options(limit, response_mode)
+            result = search_candidates(query, limit, repo)
+            if isinstance(result, dict) and "resultCounts" in result and response_mode == "debug":
+                counts = result["resultCounts"]
+                _compact_hybrid_search_result(
+                    result, limit=limit,
+                    gitnexus_candidates=counts["gitnexusCandidates"],
+                    lexical_candidates=counts["lexicalCandidates"],
+                    fused_candidates=counts["fusedCandidates"],
+                )
+            elif isinstance(result, dict) and "resultCounts" in result:
+                exact, ranked = select_search_hits(result, limit, response_mode)
+                result = {key: value for key, value in result.items() if key not in ("gitnexus", "lexical", "exact_matches", "fused")}
+                result.update(exact_matches=exact, fused=ranked, responseMode=response_mode)
+                result["resultCounts"].update(
+                    returnedGitNexus=0, returnedLexical=0,
+                    returnedExactMatches=len(exact), returnedFused=len(ranked),
+                )
+            return format_tool_result(result)
+
+        def search_candidates(query: str, limit: int, repo: str) -> object:
             candidate_limit = min(max(limit * 4, 20), 50)
             result = normalize_search_result(
                 run_engine_tool(context, "hybrid_code_search", {"query": query, "limit": candidate_limit, "repo": repo})
             )
-            if isinstance(result, dict):
+            if isinstance(result, dict) and not result.get("error") and any(
+                isinstance(result.get(key), list) for key in ("gitnexus", "lexical", "fused")
+            ):
                 gitnexus = result.get("gitnexus")
                 fused = result.get("fused")
                 lexical = result.get("lexical")
@@ -471,14 +495,22 @@ class SearchExtension:
                 if isinstance(fused, list) and fused:
                     result["fused"] = _rerank_fused_hits(query, fused, lexical_hits, limit)
                     _annotate_result_sources(result["fused"], "hybrid_fused")
-                _compact_hybrid_search_result(
-                    result,
-                    limit=limit,
-                    gitnexus_candidates=gitnexus_candidates,
-                    lexical_candidates=lexical_candidates,
-                    fused_candidates=fused_candidates,
-                )
-            return format_tool_result(result)
+                result["resultCounts"] = {
+                    "gitnexusCandidates": gitnexus_candidates,
+                    "lexicalCandidates": lexical_candidates,
+                    "fusedCandidates": fused_candidates,
+                }
+            return result
+
+        @mcp.tool(
+            name="batch_code_search",
+            description="Search up to eight queries in one repository, deduplicate results and rank by reciprocal rank fusion. queryIndices refer to the returned queries; partial errors are reported.",
+            annotations=ToolAnnotations(title="batch_code_search", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+        )
+        def batch_code_search(queries: list[str], limit: int = 12, repo: str = "", response_mode: str = "compact") -> str:
+            return format_tool_result(batch_search(
+                lambda query: search_candidates(query, limit, repo), queries, limit, response_mode,
+            ))
 
         @mcp.tool(
             name="server_health",

@@ -297,6 +297,7 @@ class FileEditExtensionTests(unittest.TestCase):
                 start_line=2,
                 end_line=2,
                 context_before=1,
+                include_lines=True,
             )
             payload = json.loads(result)
             self.assertTrue(payload["directFileRead"])
@@ -305,6 +306,13 @@ class FileEditExtensionTests(unittest.TestCase):
             self.assertEqual(payload["content"], "alpha\nbeta")
             self.assertEqual(payload["lines"][1]["text"], "beta")
             self.assertIn("replace_range_or_anchor", payload["anchorEditHint"])
+            compact = json.loads(mcp.tools["get_file_range"]["func"](file_path=str(target), start_line=1, end_line=2))
+            self.assertNotIn("lines", compact)
+            self.assertNotIn("anchorEditHint", compact)
+            self.assertNotIn("expectedSha256Hint", compact)
+            self.assertEqual(compact["content"], payload["content"])
+            self.assertEqual(compact["contentSha256"], payload["contentSha256"])
+            self.assertLess(len(json.dumps(compact)), len(result))
 
     def test_get_multiple_file_ranges_reads_multiple_files_without_vscode(self) -> None:
         mcp = FakeMCP()
@@ -330,6 +338,10 @@ class FileEditExtensionTests(unittest.TestCase):
             self.assertEqual(payload["files"][1]["content"], "one\ntwo\nthree")
             self.assertEqual(payload["files"][1]["startLine"], 1)
             self.assertEqual(payload["files"][1]["endLine"], 3)
+            self.assertNotIn("lines", payload["files"][0])
+            legacy = json.loads(mcp.tools["get_multiple_file_ranges"]["func"](files_json=files_json, include_lines=True))
+            self.assertEqual(legacy["files"][0]["lines"][0]["text"], "alpha")
+            self.assertEqual(legacy["files"][0]["contentSha256"], payload["files"][0]["contentSha256"])
 
     def test_replace_range_or_anchor_applies_single_unique_expected_text_match(self) -> None:
         mcp = FakeMCP()
@@ -378,7 +390,10 @@ class FileEditExtensionTests(unittest.TestCase):
             target.write_text("alpha\nbeta\n", encoding="utf-8", newline="\n")
             payload = json.loads(mcp.tools["get_file_range"]["func"](file_path=str(target), start_line=1, end_line=2))
             self.assertEqual(len(payload["contentSha256"]), 64)
-            self.assertIn("expected_sha256", payload["expectedSha256Hint"])
+            self.assertNotIn("expectedSha256Hint", payload)
+            legacy = json.loads(mcp.tools["get_file_range"]["func"](file_path=str(target), start_line=1, end_line=2, include_lines=True))
+            self.assertIn("expected_sha256", legacy["expectedSha256Hint"])
+            self.assertEqual(legacy["contentSha256"], payload["contentSha256"])
 
     def test_replace_range_or_anchor_uses_hash_guard_for_line_range(self) -> None:
         mcp = FakeMCP()

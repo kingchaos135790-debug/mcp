@@ -124,14 +124,19 @@ That keeps the TypeScript repository focused on the search/index core instead of
 The integrated MCP exposes these search-side tools:
 
 - `hybrid_code_search`
+- `batch_code_search`
 - `server_health`
 - `add_indexed_repository`
 - `remove_indexed_repository`
 - `list_indexed_repositories`
 
-`hybrid_code_search` is the single agent-facing code-search entry point. It internally combines GitNexus graph and lexical retrieval, supplements live lexical matches, and reranks fused results before returning them.
+`hybrid_code_search` combines GitNexus graph and lexical retrieval, supplements live lexical matches, and reranks fused results. Default `response_mode="compact"` returns at most `limit` unique hits across `exact_matches` and `fused` (including raw fallbacks); snippets are capped at 240 characters. Use `context` for 800-character snippets or `debug` for legacy raw sections. Search warnings and candidate counts remain available.
 
-The graph lane replaces Qdrant semantic retrieval. Responses use `gitnexus` and `gitnexusCandidates` instead of `semantic` and `semanticCandidates`; symbol locations and execution-flow context are preserved. No embedding model or Qdrant service is required. Indexing has a separate `SEARCH_INDEX_TIMEOUT_SECONDS` budget (default at least 2160 seconds); searches keep `SEARCH_ENGINE_TIMEOUT_SECONDS`. Missing or locked graph indexes produce a warning and lexical results. Restart the MCP server after updating so its tool description and response normalization reload. Startup indexing builds GitNexus graphs for enabled repositories; use the repository manager to migrate repositories with startup indexing disabled.
+`batch_code_search(queries, repo, limit=12, response_mode="compact")` accepts up to eight queries, deduplicates them and merges results with reciprocal rank fusion. Results include zero-based `queryIndices` into the returned queries; errors and warnings are keyed by query index. It supports compact and context modes. Use a single query for exact lookups.
+
+File reads now return source once in `content`, with `startLine`, `endLine` and `contentSha256` unchanged. Count lines starting at `startLine`; pass the hash as `expected_sha256` for a guarded edit of the same range. Set `include_lines=true` on either file-range tool for legacy numbered arrays and edit hints.
+
+The graph lane replaces Qdrant semantic retrieval. Debug responses use `gitnexus` instead of `semantic`; candidate counts use `gitnexusCandidates`. Symbol locations are preserved in all modes; use context or debug for execution-flow metadata. No embedding model or Qdrant service is required. Indexing has a separate `SEARCH_INDEX_TIMEOUT_SECONDS` budget (default at least 2160 seconds); searches keep `SEARCH_ENGINE_TIMEOUT_SECONDS`. Missing or locked graph indexes produce a warning and lexical results. Restart the MCP server after updating so its tool description and response normalization reload. Startup indexing builds GitNexus graphs for enabled repositories; use the repository manager to migrate repositories with startup indexing disabled.
 
 `add_indexed_repository` enrolls or updates a managed repository without restarting the MCP server. By default it indexes immediately (`index_now=true`), enables file watching (`watch=true`), and refreshes the active watcher after the repository is saved. It also exposes the managed coverage options used by startup and watch indexing.
 
