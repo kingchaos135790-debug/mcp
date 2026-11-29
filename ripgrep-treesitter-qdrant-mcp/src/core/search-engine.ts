@@ -328,7 +328,7 @@ export async function lexicalCodeSearch(query: string, limit?: number, repo?: st
   return resolveLexicalSearch(String(query), cappedLimit, repo, normalizeCaseMode(caseMode));
 }
 
-export async function hybridCodeSearch(query: string, limit?: number, repo?: string) {
+export async function hybridCodeSearch(query: string, limit?: number, repo?: string, includeRawGraph = false) {
   const config = getSearchEngineConfig();
   const cappedLimit = clampLimit(limit, 8, 50);
   const repository = await resolveRepository(config, repo);
@@ -337,13 +337,15 @@ export async function hybridCodeSearch(query: string, limit?: number, repo?: str
   const graphHits: any[][] = [];
   const warnings: string[] = [...(lexical.status.warnings || [])];
   const graphStatus = [];
+  const graphEvidence: any[] = [];
   // Bound native database concurrency and interleave repositories before fusion.
   for (const target of repositories) {
     try {
-      const graph = await queryGitNexus(target, String(query), cappedLimit);
+      const graph = await queryGitNexus(target, String(query), cappedLimit, includeRawGraph);
+      if (includeRawGraph) graphEvidence.push({ repoId: target.repoId, response: graph.raw });
       graphHits.push(graph.hits);
       if (graph.warning) warnings.push(`${target.repoName}: ${graph.warning}`);
-      graphStatus.push({ repoId: target.repoId, available: true, degraded: Boolean(graph.warning) });
+      graphStatus.push({ repoId: target.repoId, available: !graph.normalizationError, degraded: Boolean(graph.warning) });
     } catch (error: any) {
       graphStatus.push({ repoId: target.repoId, available: false, message: error.message });
       warnings.push(`${target.repoName}: ${error.message}. Keyword search remains available; re-run index_repository if the graph is missing or stale.`);
@@ -355,6 +357,7 @@ export async function hybridCodeSearch(query: string, limit?: number, repo?: str
   }
   return {
     gitnexus: gitnexus.slice(0, cappedLimit),
+    ...(includeRawGraph ? { graphEvidence } : {}),
     lexical: lexical.hits,
     fused: fuseResults(gitnexus, lexical.hits, cappedLimit),
     status: {

@@ -4,9 +4,11 @@ import {
   listIndexedCodebases,
   searchEngineHealth,
 } from "../core/search-engine.js";
+import { collectCodeCandidates } from "../core/context-collector.js";
 import { indexRepository, removeIndexedRepositoryData } from "../core/index-engine.js";
 
 type CommandName =
+  | "collect_code_candidates"
   | "lexical_code_search"
   | "hybrid_code_search"
   | "server_health"
@@ -28,6 +30,9 @@ async function main() {
   }
 
   switch (command) {
+    case "collect_code_candidates":
+      process.stdout.write(JSON.stringify(await collectCodeCandidates(payload)));
+      return;
     case "lexical_code_search":
       process.stdout.write(JSON.stringify(await lexicalCodeSearch(payload.query, payload.limit, payload.repo, payload.case_mode), null, 2));
       return;

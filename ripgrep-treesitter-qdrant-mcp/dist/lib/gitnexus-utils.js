@@ -24,7 +24,7 @@ export function gitNexusRuntime() {
         dllDirectory,
     };
 }
-export async function runGitNexus(args, timeout = 120_000) {
+export async function runGitNexus(args, timeout = 120_000, preserveFailureOutput = false) {
     const runtime = gitNexusRuntime();
     if (args[0] === "analyze")
         await fs.mkdir(runtime.identityCache, { recursive: true });
@@ -61,7 +61,7 @@ export async function runGitNexus(args, timeout = 120_000) {
     }
     catch (error) {
         const output = String(error.stderr || error.stdout || error.message).trim();
-        const detail = output.length > 2500 ? `${output.slice(0, 1500)}\n...\n${output.slice(-1000)}` : output;
+        const detail = !preserveFailureOutput && output.length > 2500 ? `${output.slice(0, 1500)}\n...\n${output.slice(-1000)}` : output;
         throw new Error(`GitNexus ${args[0]} failed${error.killed ? " (timeout)" : ""}: ${detail}`);
     }
 }
@@ -119,10 +119,18 @@ export function normalizeGitNexusResults(result, repository, limit) {
     }
     return [...hits.values()].slice(0, limit);
 }
-export async function queryGitNexus(repository, query, limit) {
-    const output = await runGitNexus(["query", "--repo", repository.repoRoot, "--limit", String(limit), "--content", "--", query], 45_000);
+export async function queryGitNexus(repository, query, limit, includeRaw = false) {
+    const output = await runGitNexus(["query", "--repo", repository.repoRoot, "--limit", String(limit), "--content", "--", query], 45_000, includeRaw);
     const result = parseGitNexusJson(output);
-    return { hits: normalizeGitNexusResults(result, repository, limit), warning: result.warning };
+    try {
+        return { hits: normalizeGitNexusResults(result, repository, limit), warning: result.warning,
+            ...(includeRaw ? { raw: result } : {}) };
+    }
+    catch (error) {
+        if (!includeRaw)
+            throw error;
+        return { hits: [], warning: String(error.message), raw: result, normalizationError: true };
+    }
 }
 async function readGraphMetadata(repoId) {
     const runtime = gitNexusRuntime();

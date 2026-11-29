@@ -284,7 +284,7 @@ export async function lexicalCodeSearch(query, limit, repo, caseMode) {
     const cappedLimit = clampLimit(limit);
     return resolveLexicalSearch(String(query), cappedLimit, repo, normalizeCaseMode(caseMode));
 }
-export async function hybridCodeSearch(query, limit, repo) {
+export async function hybridCodeSearch(query, limit, repo, includeRawGraph = false) {
     const config = getSearchEngineConfig();
     const cappedLimit = clampLimit(limit, 8, 50);
     const repository = await resolveRepository(config, repo);
@@ -293,14 +293,17 @@ export async function hybridCodeSearch(query, limit, repo) {
     const graphHits = [];
     const warnings = [...(lexical.status.warnings || [])];
     const graphStatus = [];
+    const graphEvidence = [];
     // Bound native database concurrency and interleave repositories before fusion.
     for (const target of repositories) {
         try {
-            const graph = await queryGitNexus(target, String(query), cappedLimit);
+            const graph = await queryGitNexus(target, String(query), cappedLimit, includeRawGraph);
+            if (includeRawGraph)
+                graphEvidence.push({ repoId: target.repoId, response: graph.raw });
             graphHits.push(graph.hits);
             if (graph.warning)
                 warnings.push(`${target.repoName}: ${graph.warning}`);
-            graphStatus.push({ repoId: target.repoId, available: true, degraded: Boolean(graph.warning) });
+            graphStatus.push({ repoId: target.repoId, available: !graph.normalizationError, degraded: Boolean(graph.warning) });
         }
         catch (error) {
             graphStatus.push({ repoId: target.repoId, available: false, message: error.message });
@@ -315,6 +318,7 @@ export async function hybridCodeSearch(query, limit, repo) {
     }
     return {
         gitnexus: gitnexus.slice(0, cappedLimit),
+        ...(includeRawGraph ? { graphEvidence } : {}),
         lexical: lexical.hits,
         fused: fuseResults(gitnexus, lexical.hits, cappedLimit),
         status: {

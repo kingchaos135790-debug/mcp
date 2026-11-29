@@ -1,4 +1,5 @@
 import { hybridCodeSearch, lexicalCodeSearch, listIndexedCodebases, searchEngineHealth, } from "../core/search-engine.js";
+import { collectCodeCandidates } from "../core/context-collector.js";
 import { indexRepository, removeIndexedRepositoryData } from "../core/index-engine.js";
 function parseArgs() {
     const command = process.argv[2];
@@ -12,6 +13,9 @@ async function main() {
         throw new Error("Missing command name.");
     }
     switch (command) {
+        case "collect_code_candidates":
+            process.stdout.write(JSON.stringify(await collectCodeCandidates(payload)));
+            return;
         case "lexical_code_search":
             process.stdout.write(JSON.stringify(await lexicalCodeSearch(payload.query, payload.limit, payload.repo, payload.case_mode), null, 2));
             return;

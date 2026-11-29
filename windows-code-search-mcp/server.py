@@ -156,9 +156,11 @@ def create_server_app(host: str, port: int):
     from server_app import ServerApp
     from server_extensions import FileEditExtension, SearchExtension, WindowsDesktopExtension, WorkspaceSummaryExtension
 
+    from extensions.code_context import CodeContextExtension
+
     if config.mode not in {"", "local"}:
         raise ValueError("Only MODE=local is supported by windows-code-search-mcp")
-    extensions = [SearchExtension(), FileEditExtension(), WorkspaceSummaryExtension(), WindowsDesktopExtension()]
+    extensions = [SearchExtension(), CodeContextExtension(), FileEditExtension(), WorkspaceSummaryExtension(), WindowsDesktopExtension()]
     return ServerApp(config, extensions)
 
 

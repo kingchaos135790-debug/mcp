@@ -83,6 +83,33 @@ Recommended tool selection:
 | Replace one guarded range using text, anchors, or coordinates | `replace_range_or_anchor` | consolidates the former single-edit variants and supports hash guards/dry-run |
 | Replace several anchored bodies | `multi_anchor_file_edit` | validates the full batch before writing |
 
+## Deterministic code context
+
+Use `collect_code_context(repo, query, depth=2, seed_limit=3, limit=30, max_chars=9000)`
+to collect live definitions, graph relationships and lexical references in one read-only call.
+The collector uses GitNexus context/impact, live ripgrep, and Tree-sitter; it does not call an LLM.
+Source ranges are merged and returned once, with hashes and `snapshotCurrent`.
+
+- Follow `nextCursor` with `expand_code_context(context_id, cursor=...)` to page source.
+- For a deferred range, read its `evidenceId` using `get_context_evidence(context_id, evidence_id, offset=0)`.
+  A `fileEvidenceId` retrieves the full original UTF-8 file, including line endings.
+- Retrieve `manifestEvidenceId` for all warnings, seed/reference limits and evidence IDs.
+  Raw evidence includes original graph JSON and live ripgrep events. Follow `nextOffset`
+  and concatenate the returned content; offsets count Unicode characters.
+- Set `depth`, `seed_limit`, `limit`, `direction` or `focus_symbol` on
+  `expand_code_context` with `cursor=0` to collect a new snapshot. Its ID differs from the old one.
+- `max_chars` conservatively bounds the entire serialized response in UTF-8 bytes (1,000–100,000).
+  Keep the default for connectors with output limits. Large ranges and metadata are deferred, never silently clipped.
+- Evidence is node-local and session-bound where available; use the same `device_id`.
+  It is held in memory for up to 30 minutes, with a 32-context/128 MiB serialized-size limit and oldest-first eviction.
+  If expired or evicted, recollect. Do not edit stale snapshots; reread affected ranges and use hash guards.
+
+Retrieval is bounded, not exhaustive: graph/index coverage, dynamic references, per-file match limits,
+seed limits, file-size limits and timeouts can omit relevant code. The collector reports failures,
+pending seeds/files, and coverage limits rather than claiming completeness. Use original search/read
+tools or fresh expansion for unresolved dependencies. Test discovery is based on graph and lexical
+references, not a guarantee of complete test coverage.
+
 ## Workspace summary tools
 
 The server exposes one read-only Git workspace summary tool:

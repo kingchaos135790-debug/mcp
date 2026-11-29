@@ -27,7 +27,7 @@ export function gitNexusRuntime() {
   };
 }
 
-export async function runGitNexus(args: string[], timeout = 120_000): Promise<string> {
+export async function runGitNexus(args: string[], timeout = 120_000, preserveFailureOutput = false): Promise<string> {
   const runtime = gitNexusRuntime();
   if (args[0] === "analyze") await fs.mkdir(runtime.identityCache, { recursive: true });
   const env = { ...process.env };
@@ -60,7 +60,7 @@ export async function runGitNexus(args: string[], timeout = 120_000): Promise<st
     return stdout;
   } catch (error: any) {
     const output = String(error.stderr || error.stdout || error.message).trim();
-    const detail = output.length > 2500 ? `${output.slice(0, 1500)}\n...\n${output.slice(-1000)}` : output;
+    const detail = !preserveFailureOutput && output.length > 2500 ? `${output.slice(0, 1500)}\n...\n${output.slice(-1000)}` : output;
     throw new Error(`GitNexus ${args[0]} failed${error.killed ? " (timeout)" : ""}: ${detail}`);
   }
 }
@@ -114,10 +114,16 @@ export function normalizeGitNexusResults(result: any, repository: { repoId: stri
   return [...hits.values()].slice(0, limit);
 }
 
-export async function queryGitNexus(repository: { repoId: string; repoName: string; repoRoot: string }, query: string, limit: number) {
-  const output = await runGitNexus(["query", "--repo", repository.repoRoot, "--limit", String(limit), "--content", "--", query], 45_000);
+export async function queryGitNexus(repository: { repoId: string; repoName: string; repoRoot: string }, query: string, limit: number, includeRaw = false) {
+  const output = await runGitNexus(["query", "--repo", repository.repoRoot, "--limit", String(limit), "--content", "--", query], 45_000, includeRaw);
   const result = parseGitNexusJson(output);
-  return { hits: normalizeGitNexusResults(result, repository, limit), warning: result.warning as string | undefined };
+  try {
+    return { hits: normalizeGitNexusResults(result, repository, limit), warning: result.warning as string | undefined,
+      ...(includeRaw ? { raw: result } : {}) };
+  } catch (error: any) {
+    if (!includeRaw) throw error;
+    return { hits: [], warning: String(error.message), raw: result, normalizationError: true };
+  }
 }
 
 async function readGraphMetadata(repoId: string): Promise<any> {

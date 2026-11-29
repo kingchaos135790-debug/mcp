@@ -6,6 +6,10 @@ from enum import Enum
 
 SEARCH_TOOL_NAMES = [
     "hybrid_code_search",
+    "batch_code_search",
+    "collect_code_context",
+    "expand_code_context",
+    "get_context_evidence",
     "server_health",
     "add_indexed_repository",
     "remove_indexed_repository",
