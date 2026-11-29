@@ -10,6 +10,7 @@ SEARCH_TOOL_NAMES = [
     "collect_code_context",
     "expand_code_context",
     "get_context_evidence",
+    "get_context_evidence_batch",
     "server_health",
     "add_indexed_repository",
     "remove_indexed_repository",

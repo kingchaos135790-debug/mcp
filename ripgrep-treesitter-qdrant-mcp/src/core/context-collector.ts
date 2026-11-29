@@ -206,7 +206,8 @@ export async function collectCodeCandidates(payload: any) {
         ranges.push({ filePath: path.relative(root, file), startLine: 1, endLine: snap.lineCount, fileSha256: snap.hash, reason: c.reason, priority: c.priority });
       } else for (const chunk of selected) {
         ranges.push({ filePath: path.relative(root, file), startLine: chunk.startLine, endLine: chunk.endLine,
-          fileSha256: snap.hash, reason: c.reason, priority: c.priority });
+          fileSha256: snap.hash, reason: c.reason, priority: c.priority,
+          ...(chunk.kind !== "file" ? { symbol: chunk.symbol, symbolKind: chunk.kind } : {}) });
       }
     } catch (error: any) {
       unresolved.push(c);

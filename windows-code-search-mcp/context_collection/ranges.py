@@ -51,17 +51,23 @@ def build_source_blocks(root: Path, ranges: list[dict], snapshots: list[dict]) -
             if not 1 <= start <= end:
                 warnings.append(f"Invalid live range: {rel}:{start}-{end}; full snapshot retained")
                 continue
+            # Preserve verified symbol boundaries inside a merged source block.
+            symbol = (item.get("symbol"), item.get("symbolKind", ""), start, end)
+            symbols = {symbol} if symbol[0] and not unusual else set()
             if merged and start <= merged[-1]["endLine"] + 1:
                 block = merged[-1]
                 block["endLine"] = max(block["endLine"], end)
                 block["priority"] = max(block["priority"], item["priority"])
                 block["reasons"].add(item["reason"])
+                block["symbols"].update(symbols)
             else:
                 merged.append({"startLine": start, "endLine": end, "priority": item["priority"],
-                               "reasons": {item["reason"]}})
+                               "reasons": {item["reason"]}, "symbols": symbols})
         for block in merged:
             content = "\n".join(lines[block["startLine"] - 1:block["endLine"]])
-            blocks.append({**block, "reasons": sorted(block["reasons"]), "filePath": rel,
+            symbols = [{"name": name, "kind": kind, "startLine": start, "endLine": end}
+                       for name, kind, start, end in sorted(block["symbols"], key=lambda s: (s[2], s[3], s[0], s[1]))]
+            blocks.append({**block, "reasons": sorted(block["reasons"]), "symbols": symbols, "filePath": rel,
                            "fileSha256": file["fileSha256"], "content": content,
                            "contentSha256": hashlib.sha256(content.encode("utf-8")).hexdigest()})
     blocks.sort(key=lambda x: (-x["priority"], x["filePath"].casefold(), x["startLine"]))

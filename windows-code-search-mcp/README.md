@@ -85,30 +85,40 @@ Recommended tool selection:
 
 ## Deterministic code context
 
-Use `collect_code_context(repo, query, depth=2, seed_limit=3, limit=30, max_chars=9000)`
-to collect live definitions, graph relationships and lexical references in one read-only call.
-The collector uses GitNexus context/impact, live ripgrep, and Tree-sitter; it does not call an LLM.
-Source ranges are merged and returned once, with hashes and `snapshotCurrent`.
+Use batch search for already-known identifiers; use graph collection when discovering
+callers, callees, tests or unfamiliar relationships. This routing decision stays with
+the coding agent rather than guessing from the wording of a query.
 
-- Follow `nextCursor` with `expand_code_context(context_id, cursor=...)` to page source.
-- For a deferred range, read its `evidenceId` using `get_context_evidence(context_id, evidence_id, offset=0)`.
-  A `fileEvidenceId` retrieves the full original UTF-8 file, including line endings.
-- Retrieve `manifestEvidenceId` for all warnings, seed/reference limits and evidence IDs.
-  Raw evidence includes original graph JSON and live ripgrep events. Follow `nextOffset`
-  and concatenate the returned content; offsets count Unicode characters.
-- Set `depth`, `seed_limit`, `limit`, `direction` or `focus_symbol` on
-  `expand_code_context` with `cursor=0` to collect a new snapshot. Its ID differs from the old one.
-- `max_chars` conservatively bounds the entire serialized response in UTF-8 bytes (1,000–100,000).
-  Keep the default for connectors with output limits. Large ranges and metadata are deferred, never silently clipped.
-- Evidence is node-local and session-bound where available; use the same `device_id`.
-  It is held in memory for up to 30 minutes, with a 32-context/128 MiB serialized-size limit and oldest-first eviction.
-  If expired or evicted, recollect. Do not edit stale snapshots; reread affected ranges and use hash guards.
+- `collect_code_context(repo, query, depth=2, seed_limit=3, limit=30, max_chars=5000)`
+  returns a compact manifest of source locations, evidence IDs and relationship reasons
+  by default. Set `response_mode="source"` to include exact source bodies.
+- Read only relevant ranges with `get_multiple_file_ranges` (live source) or
+  `get_context_evidence_batch(context_id, requests={"source-0":0,"source-2":0})`
+  (immutable evidence). A batch accepts up to eight IDs; pass `nextRequests` until empty.
+  `get_context_evidence` supports a single ID, including original files and raw graph JSON.
+  Concatenate content by `nextOffset`; offsets count Unicode characters.
+- Page descriptors with `expand_code_context(context_id, cursor=nextCursor)`.
+  Switch between manifest and source views with `response_mode`. For fresh graph
+  expansion, set depth, seed_limit, limit, direction or focus_symbol with cursor=0.
+- Read `manifestEvidenceId` for all warnings, pending seeds/files and complete evidence
+  descriptors. `max_chars` bounds UTF-8 response bytes (1,000–100,000; batch minimum
+  2,000). The 5,000-byte default is intended for constrained connectors.
+- Keep the same node and session. For stateless clients without a stable session header,
+  opt in with `portable=true` and pass the returned secret `continuationKey` as
+  `continuation_key` on subsequent calls. Do not share or log this bearer secret.
+  Fresh expansion issues a new key. Other contexts remain session-bound.
+- Snapshots expire after 30 minutes or earlier eviction (32 contexts/128 MiB).
+  Exact UTF-8 files, hashes and raw backend responses remain available in evidence.
+  Reread stale source and use hash guards before editing.
 
-Retrieval is bounded, not exhaustive: graph/index coverage, dynamic references, per-file match limits,
-seed limits, file-size limits and timeouts can omit relevant code. The collector reports failures,
-pending seeds/files, and coverage limits rather than claiming completeness. Use original search/read
-tools or fresh expansion for unresolved dependencies. Test discovery is based on graph and lexical
-references, not a guarantee of complete test coverage.
+Collection is bounded, not exhaustive. Dynamic references, index coverage, seed/file
+limits and timeouts may omit dependencies. Inspect warnings and use targeted search
+or fresh expansion for unresolved items. No LLM is required.
+
+Run `python benchmarks/context_workflow.py` against the local node for reproducible
+byte, latency and exact-source checks. Optional `--tokenizer-file` (local tokenizer.json)
+or `--tiktoken-encoding` counts actual tokens for that encoding; these are benchmark-only
+dependencies, not production server dependencies.
 
 ## Workspace summary tools
 

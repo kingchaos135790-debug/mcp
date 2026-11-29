@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
+import hmac
 import json
 from pathlib import Path
 from threading import RLock
@@ -34,6 +35,7 @@ class ContextSnapshot:
     files: dict[str, dict]
     size: int
     created: float
+    continuation_digest: str = ""
 
 
 class EvidenceStore:
@@ -54,7 +56,7 @@ class EvidenceStore:
                 del self._items[key]
 
     def put(self, owner: str, root: str, manifest: dict, sources: list[dict],
-            raw: list[dict], files: list[dict]) -> str:
+            raw: list[dict], files: list[dict], continuation_key: str = "") -> str:
         records = {f"raw-{i}": compact_json(item) for i, item in enumerate(raw)}
         file_records = {f"file-{i}": file for i, file in enumerate(files)}
         file_ids = {item["filePath"]: key for key, item in file_records.items()}
@@ -70,7 +72,8 @@ class EvidenceStore:
         size += _size(indexed) + _size(manifest) + _size(file_records)
         if size > self.max_bytes:
             raise ValueError("Context exceeds evidence storage limit; reduce retrieval bounds")
-        snapshot = ContextSnapshot(owner, root, manifest, tuple(indexed), records, file_records, size, time.monotonic())
+        digest = hashlib.sha256(continuation_key.encode()).hexdigest() if continuation_key else ""
+        snapshot = ContextSnapshot(owner, root, manifest, tuple(indexed), records, file_records, size, time.monotonic(), digest)
         with self._lock:
             self._prune()
             while self._items and (len(self._items) >= self.max_contexts or
@@ -80,11 +83,13 @@ class EvidenceStore:
             self._items[key] = snapshot
         return key
 
-    def get(self, key: str, owner: str) -> ContextSnapshot:
+    def get(self, key: str, owner: str, continuation_key: str = "") -> ContextSnapshot:
         with self._lock:
             self._prune()
             item = self._items.get(key)
-            if item is None or item.owner != owner:
+            portable = bool(item and item.continuation_digest and continuation_key and
+                            hmac.compare_digest(item.continuation_digest, hashlib.sha256(continuation_key.encode()).hexdigest()))
+            if item is None or (item.owner != owner and not portable):
                 raise ValueError("Context unavailable, expired, or belongs to another session; recollect")
             return item
 
@@ -109,7 +114,7 @@ def initial_metadata(snapshot: ContextSnapshot, max_chars: int) -> dict:
             "pendingSeedCount": m["pendingSeedCount"], "pendingReferenceFileCount": m["pendingReferenceFileCount"],
             "rawEvidenceCount": len(m["rawEvidence"]), "fileEvidenceCount": len(m["fileEvidence"])}
     budget = max(400, min(max_chars // 3, 3500))
-    for key in ("repoId", "query", "collectionOptions", "seeds"):
+    for key in ("repoId", "query", "responseMode", "collectionOptions", "seeds"):
         trial = {**base, key: m[key]}
         if _size(trial) <= budget:
             base = trial
@@ -133,7 +138,7 @@ def source_page(snapshot: ContextSnapshot, context_id: str, cursor: int, max_cha
     _validate_budget(max_chars)
     if not 0 <= cursor <= len(snapshot.sources):
         raise ValueError("Invalid source cursor")
-    result = {"contextId": context_id, **(metadata or {}), "sources": [],
+    result = {"contextId": context_id, **(metadata or {}), "responseMode": "source", "sources": [],
               "nextCursor": cursor if cursor < len(snapshot.sources) else None,
               "sourceCount": len(snapshot.sources), "maxChars": max_chars}
     checked: dict[str, bool] = {}
@@ -148,7 +153,7 @@ def source_page(snapshot: ContextSnapshot, context_id: str, cursor: int, max_cha
         if _size(trial) > max_chars:
             # If the full range fits on an empty continuation page, do not defer it
             # merely because this page is already populated.
-            empty_page = {"contextId": context_id, "sources": [item], "nextCursor": next_cursor,
+            empty_page = {"contextId": context_id, "responseMode": "source", "sources": [item], "nextCursor": next_cursor,
                           "sourceCount": len(snapshot.sources), "maxChars": max_chars}
             if _size(empty_page) <= max_chars:
                 break

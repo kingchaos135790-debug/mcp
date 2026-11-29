@@ -38,8 +38,8 @@ test("collector retains graph evidence, finds live definitions and references, a
     });
     const result = await collectCodeCandidates({ repo: "fixture", query: "target", depth: 2, seedLimit: 1, limit: 10 });
     assert.equal(result.coverage.exhaustive, false);
-    assert.ok(result.ranges.some(x => x.reason === "incoming" && x.startLine === 1));
-    assert.ok(result.ranges.some(x => x.reason === "outgoing" && x.startLine === 7));
+    assert.ok(result.ranges.some(x => x.reason === "incoming" && x.startLine === 1 && x.symbol === "caller"));
+    assert.ok(result.ranges.some(x => x.reason === "outgoing" && x.startLine === 7 && x.symbol === "helper"));
     assert.ok(result.ranges.some(x => x.reason === "test-reference"));
     assert.ok(result.evidence.some(x => x.kind === "impact-upstream"));
     assert.ok(result.warnings.some(x => x.includes("impact-upstream incomplete")));
