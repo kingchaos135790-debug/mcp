@@ -120,6 +120,9 @@ byte, latency and exact-source checks. Optional `--tokenizer-file` (local tokeni
 or `--tiktoken-encoding` counts actual tokens for that encoding; these are benchmark-only
 dependencies, not production server dependencies.
 
+For paired coding-quality evaluation (20 isolated tasks, regression tests and actual usage
+reports), see [benchmarks/coding_quality/README.md](benchmarks/coding_quality/README.md).
+
 ## Workspace summary tools
 
 The server exposes one read-only Git workspace summary tool:
