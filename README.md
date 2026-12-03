@@ -106,8 +106,9 @@ engine; deferred requests leave existing indexes intact. Search and edits remain
 available, but paused indexes can become stale. Reindex after resuming when safe.
 Direct Node CLI invocations bypass this guard. No policy file means existing behavior.
 
-Schedule `diagnostics/sample_gateway_memory.ps1` once per minute for a bounded
-trial. It records process/commit/pool statistics under `logs/memory-monitor`
+Schedule `diagnostics/sample_gateway_memory_hidden.vbs` with Windows Script Host
+(`wscript.exe //B //NoLogo`) once per minute for a bounded trial. The wrapper
+runs the PowerShell sampler hidden and propagates its exit code. It records process/commit/pool statistics under `logs/memory-monitor`
 and full pool snapshots every five minutes under `logs/pool-snapshots`.
 Index start, completion, failure and deferral events are recorded separately.
 Compare same-boot samples during distinct activity phases; do not infer causation
