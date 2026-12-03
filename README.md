@@ -89,3 +89,26 @@ needs manual intervention; this watchdog will not kill a running process.
 ## Local secrets
 
 Do not put OAuth client secrets directly in tracked launcher scripts.
+
+
+### Gateway memory trial
+
+Create machine-local `windows-code-search-mcp/index-memory-policy.json` (beside
+the active managed repository configuration). Example for a constrained gateway:
+
+```json
+{"pause_automatic": true, "minimum_available_mib": 4096, "minimum_commit_headroom_mib": 4096}
+```
+
+Restart only the supervised node to pause/resume its watchers and startup indexing.
+All node-mediated index requests check the memory thresholds before launching the
+engine; deferred requests leave existing indexes intact. Search and edits remain
+available, but paused indexes can become stale. Reindex after resuming when safe.
+Direct Node CLI invocations bypass this guard. No policy file means existing behavior.
+
+Schedule `diagnostics/sample_gateway_memory.ps1` once per minute for a bounded
+trial. It records process/commit/pool statistics under `logs/memory-monitor`
+and full pool snapshots every five minutes under `logs/pool-snapshots`.
+Index start, completion, failure and deferral events are recorded separately.
+Compare same-boot samples during distinct activity phases; do not infer causation
+from aggregate pool counters alone.

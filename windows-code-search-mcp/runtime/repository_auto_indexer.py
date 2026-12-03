@@ -23,6 +23,7 @@ from server_config import (
     path_is_within,
 )
 from runtime.search_engine_bridge import SearchEngineBridge
+from runtime.index_memory_policy import IndexDeferred, check_admission, index_event, load_policy, policy_path
 
 
 logger = logging.getLogger("server_runtime")
@@ -253,6 +254,13 @@ class RepositoryAutoIndexer:
                 await self._watch_task
             self._watch_task = None
 
+        try:
+            if load_policy(self.config).pause_automatic:
+                logger.info("Repository watching paused by machine-local memory policy")
+                return
+        except IndexDeferred as exc:
+            logger.warning("Repository watching disabled: %s", exc)
+            return
         repositories = await self.load_repositories()
         watch_roots = [repository.repo_root for repository in repositories if repository.watch and Path(repository.repo_root).exists()]
         if not watch_roots:
@@ -320,6 +328,7 @@ class RepositoryAutoIndexer:
         if not schema_cache:
             schema_cache = str(Path(devices_path).with_name("node-schema-cache.json"))
         ignored_files = [
+            str(policy_path(self.config) or ""),
             self.config.managed_repositories_path,
             getattr(self.config, "oauth_state_path", ""),
             schema_cache,
@@ -328,6 +337,13 @@ class RepositoryAutoIndexer:
         return any(candidate == Path(filename).resolve() for filename in ignored_files if filename)
 
     async def run_startup_indexing(self) -> None:
+        try:
+            if load_policy(self.config).pause_automatic:
+                logger.info("Startup indexing paused by machine-local memory policy")
+                return
+        except IndexDeferred as exc:
+            logger.warning("Startup indexing disabled: %s", exc)
+            return
         repositories = await self.load_repositories()
         for repository in repositories:
             if not repository.auto_index_on_start:
@@ -411,17 +427,32 @@ class RepositoryAutoIndexer:
         payload["repoRoot"] = normalized
         async with self._index_lock:
             try:
+                metrics = check_admission(self.config, reason)
+            except IndexDeferred as exc:
+                logger.warning("Index deferred for %s: %s", normalized, exc)
+                index_event(self.config, normalized, reason, "deferred", message=str(exc))
+                raise
+            started = time.monotonic()
+            index_event(self.config, normalized, reason, "started", **metrics)
+            try:
                 result = await asyncio.to_thread(self.engine.run_tool, "index_repository", payload)
+                if not isinstance(result, dict):
+                    raise RuntimeError("Search engine returned an invalid index result")
+                if record_result:
+                    await self._record_index_success(normalized, reason, result)
+            except asyncio.CancelledError:
+                # A cancelled await does not prove the subprocess has stopped.
+                index_event(self.config, normalized, reason, "await_cancelled",
+                            seconds=round(time.monotonic() - started, 3))
+                raise
             except Exception as exc:
+                index_event(self.config, normalized, reason, "failed",
+                            seconds=round(time.monotonic() - started, 3), errorType=type(exc).__name__)
                 if record_result:
                     await self._record_index_failure(normalized, reason, str(exc))
                 raise
-
-            if not isinstance(result, dict):
-                raise RuntimeError("Search engine returned an invalid index result")
-
-            if record_result:
-                await self._record_index_success(normalized, reason, result)
+            index_event(self.config, normalized, reason, "finished",
+                        seconds=round(time.monotonic() - started, 3))
             return result
 
     async def _record_index_success(self, repo_root: str, reason: str, result: dict[str, object]) -> None:
