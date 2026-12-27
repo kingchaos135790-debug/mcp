@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 import re
 from typing import TYPE_CHECKING, Any
 
-from fastmcp import FastMCP
+from anyio import CancelScope
+from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools.tool import Tool, ToolResult
 from mcp.types import ToolAnnotations
@@ -15,6 +17,19 @@ from mcp.types import ToolAnnotations
 if TYPE_CHECKING:
     from server_extensions import ServerExtension
     from server_runtime import ServerContext
+
+
+# Stateless HTTP can outlive the caller's connection. Keep the cancellation
+# scope local to the active integration call on this node's event loop.
+_ACTIVE_CALLS: dict[tuple[asyncio.AbstractEventLoop, str], CancelScope] = {}
+
+
+def cancel_toolset_request(token: str) -> bool:
+    scope = _ACTIVE_CALLS.get((asyncio.get_running_loop(), token))
+    if scope is None:
+        return False
+    scope.cancel()
+    return True
 
 
 @dataclass(frozen=True)
@@ -134,6 +149,7 @@ class ToolsetsExtension:
         ))
         async def call_toolset_tool(
             toolset: str, tool_name: str, arguments: dict[str, Any] | None = None,
+            ctx: Context = None,
         ) -> ToolResult:
             """Run a tool found via get_toolset. Pass its exact toolset, tool_name and JSON arguments.
 
@@ -145,7 +161,22 @@ class ToolsetsExtension:
                 raise ToolError("Pass device_id outside arguments on the gateway.")
             if await server.get_tool(tool_name) is None:
                 raise ToolError(f"Unknown or unavailable tool {tool_name!r} in {toolset!r}.")
-            return await server.call_tool(tool_name, arguments or {})
+            request = getattr(ctx, "request_context", None)
+            meta = dict(getattr(request, "meta", None) or {})
+            token = meta.get("windows-mcp/toolset-cancel-token")
+            if not isinstance(token, str) or not re.fullmatch(r"toolset-[0-9a-f]{32}", token):
+                return await server.call_tool(tool_name, arguments or {})
+
+            key = (asyncio.get_running_loop(), token)
+            if key in _ACTIVE_CALLS:
+                raise ToolError("Duplicate toolset cancellation token")
+            with CancelScope() as scope:
+                _ACTIVE_CALLS[key] = scope
+                try:
+                    return await server.call_tool(tool_name, arguments or {})
+                finally:
+                    del _ACTIVE_CALLS[key]
+            raise ToolError("Toolset call cancelled")
 
     async def start(self, context: ServerContext) -> None:
         for group in self.groups.values():

@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 import uuid
 
+from .locking import Dispatch, controller_lock, current_dispatch
 from .midi import WindowsMidi
 
 SETTINGS = Path.home() / "Documents/Image-Line/FL Studio/Settings"
@@ -55,6 +56,12 @@ class FLStudioBridge:
     def _exchange(self, index: int, action: str, params: dict) -> dict:
         if not (self.hardware / CONTROLLER).is_file():
             raise RuntimeError("FL controller is missing. Run extensions/fl_studio/install.py.")
+        dispatch = current_dispatch.get() or Dispatch()
+        deadline = dispatch.started + self.timeout
+        with controller_lock(self.hardware, dispatch, deadline):
+            return self._exchange_locked(index, action, params, dispatch, deadline)
+
+    def _exchange_locked(self, index, action, params, dispatch: Dispatch, deadline: float) -> dict:
         request_id = uuid.uuid4().hex
         command = self.hardware / "mcp_command.json"
         response = self.hardware / "mcp_response.json"
@@ -63,12 +70,13 @@ class FLStudioBridge:
             "action": action,
             "params": params,
             "id": request_id,
-            "expires": time.time() + self.timeout,
+            "expires": time.time() + dispatch.remaining(deadline),
         }
-        deadline = time.monotonic() + self.timeout
         try:
             temporary.write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
+            dispatch.remaining(deadline)
             temporary.replace(command)
+            dispatch.remaining(deadline)
             self.midi.trigger(index)
             while time.monotonic() < deadline:
                 try:
@@ -78,7 +86,7 @@ class FLStudioBridge:
                     pass
                 else:
                     if data.get("id") == request_id:
-                        response.unlink(missing_ok=True)
+                        _remove_owned(response, request_id)
                         if data.get("success") is not True:
                             raise RuntimeError(data.get("error") or f"FL Studio rejected {action}")
                         del data["id"]
@@ -86,8 +94,18 @@ class FLStudioBridge:
                 time.sleep(0.02)
         finally:
             temporary.unlink(missing_ok=True)
-            command.unlink(missing_ok=True)
+            _remove_owned(command, request_id)
         raise RuntimeError(
             f"No reply to {action}. Check FL Studio and the FL Studio MCP Controller input. "
             "The command was not retried. Check the project before repeating an edit."
         )
+
+
+def _remove_owned(path: Path, request_id: str) -> None:
+    """Preserve foreign or partially written files from older clients and FL."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(document, dict) and document.get("id") == request_id:
+            path.unlink(missing_ok=True)
+    except (FileNotFoundError, PermissionError, ValueError):
+        pass

@@ -6,11 +6,16 @@ does not support loading new plugins programmatically.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
+
+from pydantic import Field
 
 if TYPE_CHECKING:
     from ..bridge import FLStudioBridge
     from ..registry import FLToolRegistry
+
+
+PluginSlot = Annotated[int, Field(strict=True, ge=-1)]
 
 
 def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None:
@@ -19,7 +24,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_is_plugin_valid(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> bool:
         """Check if a plugin exists at the given location.
@@ -43,7 +48,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_get_plugin_name(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> str:
         """Get the name of a plugin.
@@ -64,7 +69,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_get_plugin_param_count(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> int:
         """Get the number of parameters a plugin has.
@@ -85,7 +90,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_get_plugin_params(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True,
         max_params: int = 50
     ) -> list[dict]:
@@ -110,7 +115,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     def fl_get_plugin_param_value(
         param_index: int,
         plugin_index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> dict:
         """Get the value of a specific plugin parameter.
@@ -140,7 +145,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
         param_index: int,
         value: float,
         plugin_index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> str:
         """Set the value of a plugin parameter.
@@ -168,7 +173,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_get_preset_count(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> int:
         """Get the number of presets available for a plugin.
@@ -189,7 +194,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_next_preset(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> str:
         """Switch to the next preset for a plugin.
@@ -211,7 +216,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_prev_preset(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> str:
         """Switch to the previous preset for a plugin.
@@ -233,7 +238,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
     @tools.tool()
     def fl_get_plugin_color(
         index: int,
-        slot_index: int = -1,
+        slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> str:
         """Get the color of a plugin.

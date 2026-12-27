@@ -6,6 +6,7 @@ Run manually from Piano roll > Tools before using Ctrl+Alt+Y to repeat it.
 
 import json
 import os
+import time
 from pathlib import Path
 
 import flpianoroll as flp
@@ -15,6 +16,12 @@ REQUEST = SCRIPTS / "mcp_request.json"
 RESPONSE = SCRIPTS / "mcp_response.json"
 STATE = SCRIPTS / "piano_roll_state.json"
 CONSUMED = SCRIPTS / "mcp_consumed.json"
+FAILED = SCRIPTS / "mcp_failed.json"
+ACTIVE = SCRIPTS / "mcp_active.json"
+BEFORE = SCRIPTS / "mcp_before.json"
+TARGET = SCRIPTS.parent / "Hardware" / "FLStudioMCP" / "mcp_piano_target.json"
+PROPERTIES = ("number", "time", "length", "group", "pan", "velocity", "release", "color",
+              "fcut", "fres", "pitchofs", "slide", "porta", "muted", "selected", "repeats")
 
 
 def _publish(path, data):
@@ -22,7 +29,7 @@ def _publish(path, data):
     path.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
 
 
-def export_piano_roll_state():
+def _score():
     ppq = flp.score.PPQ
     notes = []
     for i in range(flp.score.noteCount):
@@ -44,8 +51,15 @@ def export_piano_roll_state():
             "pitchofs": note.pitchofs,
             "selected": note.selected,
             "muted": note.muted,
+            "group": note.group,
+            "release": note.release,
+            "repeats": getattr(note, "repeats", 0),
         })
-    _publish(STATE, {"ppq": ppq, "noteCount": len(notes), "notes": notes})
+    return {"ppq": ppq, "noteCount": len(notes), "notes": notes}
+
+
+def export_piano_roll_state():
+    _publish(STATE, {**_score(), "snapshot_id": str(time.time_ns()), "target": _target()})
 
 
 def _prepare(request):
@@ -83,49 +97,158 @@ def _prepare(request):
     return action, set(notes) if action == "delete_notes" else notes
 
 
-def _take_requests(reply):
-    # The node owns the queue. FL reads a snapshot and advances a separate
-    # cursor, so a manual run cannot overwrite a concurrent append.
-    if not REQUEST.exists():
-        return []
-    requests = json.loads(REQUEST.read_text(encoding="utf-8"))
-    if isinstance(requests, dict):
-        requests = [requests]
-    if CONSUMED.exists():
-        last = json.loads(CONSUMED.read_text(encoding="utf-8"))
-        for i, item in enumerate(requests):
-            if item.get("request_id") == last:
-                requests = requests[i + 1:]
-                break
-    if not requests:
-        return []
-    reply["request_id"] = requests[-1].get("request_id")
-    batch = [_prepare(item) for item in requests]
-    if not reply["request_id"]:
-        raise ValueError("Use fl_trigger_script to submit a legacy queue.")
-    # Mark consumed before starting edits. Never replay a partially applied batch.
-    _publish(CONSUMED, reply["request_id"])
-    return batch
+def _read(path, default=None):
+    if not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _target():
+    data = _read(TARGET)
+    if isinstance(data, dict) and data.get("pid") == os.getpid():
+        return data
+    return None
+
+
+def _valid_request(item):
+    key = item.get("request_id")
+    return (isinstance(key, str) and len(key) == 32 and all(c in "0123456789abcdef" for c in key)
+            and isinstance(item.get("operations"), list) and bool(item["operations"]))
+
+
+def _take_requests():
+    # The node owns the queue. Acknowledge each complete operation independently.
+    requests = _read(REQUEST, [])
+    if not isinstance(requests, list):
+        raise ValueError("Legacy Piano roll queue. Inspect and clear it before submitting new edits.")
+    last = _read(CONSUMED)
+    failed = _read(FAILED, {}).get("request_id")
+    for i in reversed(range(len(requests))):
+        key = requests[i].get("request_id")
+        if key and key in (last, failed):
+            requests = requests[i + 1:]
+            break
+    if any(not _valid_request(item) for item in requests):
+        raise ValueError("Legacy Piano roll queue. Inspect and clear it before submitting new edits.")
+    active = _read(ACTIVE)
+    if active and any(item["request_id"] == active for item in requests):
+        raise RuntimeError("Interrupted edit. Inspect mcp_before.json and the score, then clear the queue.")
+    return requests
+
+
+def _verify(request, before):
+    if time.time() >= request.get("expires", 0):
+        raise ValueError("Destructive edit expired")
+    state = _read(STATE, {})
+    target = _target()
+    if (not target or target != request.get("target") or target != state.get("target")
+            or not request.get("snapshot_id") or request["snapshot_id"] != state.get("snapshot_id")
+            or before["ppq"] != state.get("ppq") or before["notes"] != state.get("notes")):
+        raise ValueError("Piano roll target or notes changed. Refresh the snapshot.")
+
+
+def _key(note):
+    return tuple(getattr(note, name, None) for name in PROPERTIES)
+
+
+def _save_notes():
+    return [flp.score.getNote(i).clone() for i in range(flp.score.noteCount)]
+
+
+def _remove(originals):
+    # A score may sort newly added notes. Match by value and multiplicity, not position.
+    counts = {}
+    for note in originals:
+        key = _key(note)
+        counts[key] = counts.get(key, 0) + 1
+    for i in reversed(range(flp.score.noteCount)):
+        key = _key(flp.score.getNote(i))
+        if counts.get(key, 0):
+            flp.score.deleteNote(i)
+            counts[key] -= 1
+    if any(counts.values()):
+        raise RuntimeError("Could not locate all original notes")
+
+
+def _restore(originals):
+    missing = {}
+    for note in originals:
+        missing.setdefault(_key(note), []).append(note)
+    for i in reversed(range(flp.score.noteCount)):
+        bucket = missing.get(_key(flp.score.getNote(i)))
+        if bucket:
+            bucket.pop()
+        else:
+            flp.score.deleteNote(i)
+    for bucket in missing.values():
+        for note in bucket:
+            flp.score.addNote(note)
+    if flp.score.noteCount != len(originals):
+        raise RuntimeError("Restored score size mismatch")
+
+
+def _execute(request):
+    key = request["request_id"]
+    batch = [_prepare(item) for item in request["operations"]]
+    actions = [action for action, _ in batch]
+    if len(batch) > 1 and actions != ["clear", "add_notes"]:
+        raise ValueError("Invalid compound operation")
+    if actions == ["refresh"]:
+        _publish(CONSUMED, key)
+        return 0, 0
+    originals = _save_notes()
+    before = _score()
+    if actions[0] in ("delete_notes", "clear"):
+        _verify(request, before)
+    remove = []
+    if actions[0] == "delete_notes":
+        remove = [note for note in originals if (note.number, note.time) in batch[0][1]]
+    elif actions[0] == "clear":
+        remove = originals
+    insert = batch[-1][1] if actions[-1] in ("add_notes", "add_chord") else []
+    _publish(BEFORE, {"request_id": key, "target": _target(), **before})
+    _publish(ACTIVE, key)
+    try:
+        # Add first so an insertion failure never requires recreating the original score.
+        for note in insert:
+            flp.score.addNote(note)
+        if flp.score.noteCount != len(originals) + len(insert):
+            raise RuntimeError("FL did not insert the expected notes")
+        if remove:
+            _remove(remove)
+        if flp.score.noteCount != len(originals) + len(insert) - len(remove):
+            raise RuntimeError("FL did not remove the expected notes")
+        _publish(CONSUMED, key)
+    except Exception:
+        try:
+            _restore(originals)
+        except Exception as exc:
+            backup = SCRIPTS / ("mcp_recovery_" + key + ".json")
+            _publish(backup, {"request_id": key, "target": request.get("target"), **before})
+            raise RuntimeError("Recovery incomplete. Check " + backup.name + " before continuing.") from exc
+        raise
+    return len(insert), len(remove)
 
 
 def apply(form=None):
-    reply = {"status": "success", "pid": os.getpid(), "notes_added": 0, "notes_deleted": 0}
+    reply = {"status": "success", "pid": os.getpid(), "notes_added": 0, "notes_deleted": 0,
+             "requests_processed": 0}
     try:
-        batch = _take_requests(reply)
-        for action, notes in batch:
-            if action == "refresh":
-                continue
-            if action in ("clear", "delete_notes"):
-                for i in range(flp.score.noteCount - 1, -1, -1):
-                    note = flp.score.getNote(i)
-                    if action == "clear" or (note.number, note.time) in notes:
-                        flp.score.deleteNote(i)
-                        reply["notes_deleted"] += 1
-            else:
-                for note in notes:
-                    flp.score.addNote(note)
-                    reply["notes_added"] += 1
-        reply["requests_processed"] = len(batch)
+        requests = _take_requests()
+        if requests:
+            reply["request_id"] = requests[-1]["request_id"]
+        for request in requests:
+            try:
+                added, deleted = _execute(request)
+            except Exception as exc:
+                # Never retry an ambiguous edit. Later requests remain untouched.
+                failure = {"request_id": request["request_id"], "message": str(exc), "request": request}
+                _publish(FAILED, failure)
+                reply["failed_request_id"] = request["request_id"]
+                raise
+            reply["notes_added"] += added
+            reply["notes_deleted"] += deleted
+            reply["requests_processed"] += 1
         export_piano_roll_state()
     except Exception as exc:
         reply.update(status="error", message=str(exc))

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import threading
 
 from mcp.types import ToolAnnotations
@@ -15,9 +16,15 @@ _ACTIVE_SHELL_REQUESTS: dict[str, threading.Event] = {}
 _ACTIVE_SHELL_REQUESTS_LOCK = threading.Lock()
 
 
+def is_shell_cancel_token(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
+
+
 def _register_shell_request(request_id: str, cancel_event: threading.Event) -> None:
     key = str(request_id)
     with _ACTIVE_SHELL_REQUESTS_LOCK:
+        if key in _ACTIVE_SHELL_REQUESTS:
+            raise ValueError("Duplicate shell cancellation token")
         _ACTIVE_SHELL_REQUESTS[key] = cancel_event
 
 
@@ -97,10 +104,15 @@ def register(mcp, *, get_desktop, get_analytics):
     @with_analytics(get_analytics(), "Powershell-Tool")
     async def powershell_tool(command: str, timeout: int = 30, ctx: Context = None) -> str:
         cancel_event = threading.Event()
-        request_id = None
-        if ctx is not None and getattr(ctx, "request_context", None) is not None:
-            request_id = ctx.request_id
-            _register_shell_request(request_id, cancel_event)
+        # A direct client has normal MCP cancellation only. Never register a
+        # session-local JSON-RPC ID in the process-wide gateway registry.
+        request = getattr(ctx, "request_context", None)
+        meta = dict(getattr(request, "meta", None) or {})
+        token = meta.get("windows-mcp/shell-cancel-token")
+        if is_shell_cancel_token(token):
+            _register_shell_request(token, cancel_event)
+        else:
+            token = None
         try:
             response, status_code = await _execute_command_cancellable(
                 get_desktop(),
@@ -114,5 +126,5 @@ def register(mcp, *, get_desktop, get_analytics):
         except Exception as e:
             return f"Error executing command: {str(e)}\nStatus Code: 1"
         finally:
-            if request_id is not None:
-                _unregister_shell_request(request_id, cancel_event)
+            if token is not None:
+                _unregister_shell_request(token, cancel_event)

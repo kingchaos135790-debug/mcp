@@ -69,20 +69,26 @@ def register_node_health(mcp, context) -> None:
                 status_code=400,
             )
 
-        request_id = str(body.get("request_id") or "").strip()
-        if not request_id:
+        # Toolset and shell tokens have disjoint formats. Legacy session-local
+        # IDs are not safe to use across requests, even during rolling upgrades.
+        token = body.get("request_id") if isinstance(body, dict) else None
+        if isinstance(token, str) and token.startswith("toolset-"):
+            from extensions.toolsets import cancel_toolset_request
+
             return JSONResponse(
-                {"cancelled": False, "error": "missing_request_id"},
+                {"request_id": token, "cancelled": cancel_toolset_request(token)}
+            )
+
+        from windows_mcp.tools.shell import cancel_shell_request, is_shell_cancel_token
+
+        if not is_shell_cancel_token(token):
+            return JSONResponse(
+                {"cancelled": False, "error": "invalid_shell_cancel_token"},
                 status_code=400,
             )
 
-        from windows_mcp.tools.shell import cancel_shell_request
-
         return JSONResponse(
-            {
-                "request_id": request_id,
-                "cancelled": cancel_shell_request(request_id),
-            }
+            {"request_id": token, "cancelled": cancel_shell_request(token)}
         )
 
 

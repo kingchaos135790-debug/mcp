@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import json
 import os
 import ssl
+from uuid import uuid4
 
 import httpx
 from fastmcp.client.transports import StreamableHttpTransport
@@ -84,11 +85,11 @@ class VerifiedNodeClient(ProxyClient):
             await super().__aexit__(type(exc), exc, exc.__traceback__)
             raise
 
-    async def _cancel_inflight_request(self, request_id, reason: str) -> None:
-        if request_id is None or self.cancellation_callback is None:
+    async def _cancel_inflight_request(self, cancel_token: str, reason: str) -> None:
+        if self.cancellation_callback is None:
             return
         cancel_task = asyncio.create_task(
-            self.cancellation_callback(str(request_id), reason)
+            self.cancellation_callback(cancel_token, reason)
         )
         try:
             await asyncio.wait_for(asyncio.shield(cancel_task), timeout=2)
@@ -103,7 +104,15 @@ class VerifiedNodeClient(ProxyClient):
         timeout=None,
         meta=None,
     ):
-        request_id = getattr(self.session, "_request_id", None)
+        # JSON-RPC IDs repeat across sessions. Generate a fresh token for
+        # each cancellable call, even if the incoming metadata includes one.
+        cancel_token = None
+        if name == "PowerShell":
+            cancel_token = uuid4().hex
+            meta = {**(meta or {}), "windows-mcp/shell-cancel-token": cancel_token}
+        elif name == "call_toolset_tool":
+            cancel_token = f"toolset-{uuid4().hex}"
+            meta = {**(meta or {}), "windows-mcp/toolset-cancel-token": cancel_token}
         try:
             return await super().call_tool_mcp(
                 name,
@@ -113,10 +122,10 @@ class VerifiedNodeClient(ProxyClient):
                 meta=meta,
             )
         except asyncio.CancelledError:
-            await self._cancel_inflight_request(
-                request_id,
-                f"Gateway cancelled tools/call {name}",
-            )
+            if cancel_token is not None:
+                await self._cancel_inflight_request(
+                    cancel_token, f"Gateway cancelled tools/call {name}"
+                )
             raise
 
 
@@ -196,11 +205,17 @@ class NodeConnection(Provider):
     def clamp_tool_result(self, result: ToolResult) -> ToolResult:
         max_chars = self.max_result_chars
         structured = result.structured_content
+        meta = dict(result.meta or {})
         structured_size = 0
         if structured is not None:
             serialized = json.dumps(structured, ensure_ascii=False, default=str)
             if len(serialized) > max_chars // 2:
-                structured = self._compact_structured(structured, max_chars // 2)
+                if {"notes", "noteCount"} <= structured.keys():
+                    raise ToolError("Piano roll page exceeds the gateway budget. Retry with a smaller limit.")
+                compact = self._compact_structured(structured, max_chars // 2)
+                if compact != structured:
+                    meta["windows-mcp/truncated"] = {"structured": True, "original_chars": len(serialized)}
+                structured = compact
                 serialized = json.dumps(structured, ensure_ascii=False, default=str)
             structured_size = len(serialized)
 
@@ -218,10 +233,13 @@ class NodeConnection(Provider):
                 used += len(text)
                 continue
             content.append(block.model_copy(update={"text": self._clip_text(text, remaining)}))
-            used = text_budget
+            flags = meta.get("windows-mcp/truncated")
+            if not isinstance(flags, dict):
+                flags = {}
+            meta["windows-mcp/truncated"] = {**flags, "text": True}
             break
 
-        return ToolResult(content=content, structured_content=structured, meta=result.meta)
+        return ToolResult(content=content, structured_content=structured, meta=meta or None)
 
     @property
     def health_url(self) -> str:
@@ -233,13 +251,13 @@ class NodeConnection(Provider):
         base = self.device.url.removesuffix("/mcp")
         return f"{base}/__cancel_request"
 
-    async def cancel_request(self, request_id: str, reason: str = "") -> bool:
+    async def cancel_request(self, cancel_token: str, reason: str = "") -> bool:
         timeout = min(max(float(self.health_timeout), 1.0), 5.0)
         try:
             async with private_http_client(headers=self._headers(), timeout=timeout) as client:
                 response = await client.post(
                     self.cancel_url,
-                    json={"request_id": str(request_id), "reason": reason},
+                    json={"request_id": cancel_token, "reason": reason},
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -267,16 +285,16 @@ class NodeConnection(Provider):
 
     def _install_schemas(self, schemas: list[Tool]) -> None:
         tools: dict[str, ProxyTool] = {}
-        kept: list[Tool] = []
         for schema in schemas:
             if not self.device.permits(schema.name):
                 continue
             tool = BoundedProxyTool.from_mcp_tool(self.client, schema)
             tool._connection = self
             tools[schema.name] = tool
-            kept.append(schema)
         self._tools = tools
-        self._schemas = kept
+        # The contract describes the full node. Reapply the current policy on
+        # every restore, including when a device gains additional permissions.
+        self._schemas = list(schemas)
 
     def _transport(self) -> StreamableHttpTransport:
         return StreamableHttpTransport(

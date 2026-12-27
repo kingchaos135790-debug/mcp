@@ -7,7 +7,8 @@ from typing import Iterable
 
 from mcp.types import Tool
 
-CACHE_VERSION = 1
+# Version 1 cached only the tools permitted at first contact.
+CACHE_VERSION = 2
 
 
 class NodeSchemaCache:

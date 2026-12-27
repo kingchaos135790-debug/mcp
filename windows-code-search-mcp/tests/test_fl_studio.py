@@ -69,6 +69,43 @@ class FLStudioTests(unittest.IsolatedAsyncioTestCase):
             install(self.settings)
         self.assertEqual(self.bridge.piano_script.read_text(), "custom")
 
+    def test_piano_target_tracks_project_channel_pattern_and_shutdown(self):
+        channels, patterns = self.api["channels"], self.api["patterns"]
+        channels.channelNumber.return_value = 2
+        channels.getChannelName.return_value = "Lead"
+        patterns.patternNumber.return_value = 1
+        self.script["OnInit"]()
+        target_file = self.bridge.hardware / "mcp_piano_target.json"
+
+        def current():
+            return json.loads(target_file.read_text(encoding="utf-8"))
+
+        ui = Mock()
+        with patch.dict(sys.modules, ui=ui):
+            ui.getFocused.return_value = 0
+            with self.assertRaisesRegex(RuntimeError, "Focus the intended"):
+                self.bridge.send_command("piano.getTarget")
+            ui.getFocused.return_value = 1
+            first = self.bridge.send_command("piano.getTarget")["target"]
+            ui.getFocused.assert_called_with(3)
+        self.assertEqual(current(), first)
+        self.assertEqual((first["channel"], first["pattern"]), (2, 1))
+        with patch.object(Path, "write_text") as write:
+            self.script["OnIdle"]()
+            write.assert_not_called()
+        channels.channelNumber.return_value = 3
+        self.script["OnRefresh"](0)
+        self.assertEqual(current()["channel"], 3)
+        patterns.patternNumber.return_value = 2
+        self.script["OnIdle"]()
+        self.assertEqual(current()["pattern"], 2)
+        self.script["OnProjectLoad"](0)
+        self.assertIsNone(current())
+        self.script["OnProjectLoad"](100)
+        self.assertNotEqual(current()["project"], first["project"])
+        self.script["OnDeInit"]()
+        self.assertIsNone(current())
+
     async def test_routing_and_schemas(self):
         device = DeviceConfig("host", "FL host", "127.0.0.1", "user", 18000, transport="local")
         node = FastMCP("toolset-node")

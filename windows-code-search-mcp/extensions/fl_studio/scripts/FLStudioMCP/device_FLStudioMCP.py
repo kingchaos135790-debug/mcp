@@ -4,8 +4,12 @@
 """Receive Windows MCP requests on the dedicated loopback MIDI input."""
 
 import json
+import os
 import time
 from pathlib import Path
+
+import channels
+import patterns
 
 import fl_mcp_channels
 import fl_mcp_plugins
@@ -16,7 +20,51 @@ COMMAND_FILE = SCRIPT_DIR / "mcp_command.json"
 RESPONSE_FILE = SCRIPT_DIR / "mcp_response.json"
 
 
+TARGET_FILE = SCRIPT_DIR / "mcp_piano_target.json"
+_project = None
+_last_target = None
+
+
+def _sync_target():
+    """Publish changes only. The separate Piano roll interpreter cannot query channels."""
+    global _last_target
+    current = None
+    if _project is not None:
+        channel = channels.channelNumber(1)
+        pattern = patterns.patternNumber()
+        if channel >= 0 and pattern > 0:
+            current = {
+                "pid": os.getpid(), "project": _project, "pattern": pattern,
+                "channel": channel, "channel_name": channels.getChannelName(channel, True),
+                "pattern_name": patterns.getPatternName(pattern),
+            }
+    if current != _last_target:
+        TARGET_FILE.write_text(json.dumps(current), encoding="utf-8")
+        _last_target = current
+    return current
+
+
+def OnProjectLoad(status):
+    global _project, _last_target
+    _project = str(time.time_ns()) if status == 100 else None
+    _last_target = False
+    _sync_target()
+
+
+def OnDeInit():
+    OnProjectLoad(0)
+
+
+def OnIdle():
+    _sync_target()
+
+
+def OnRefresh(flags):
+    _sync_target()
+
+
 def OnInit():
+    OnProjectLoad(100)
     print("FL Studio MCP Controller ready", SCRIPT_DIR)
 
 
@@ -52,6 +100,12 @@ def execute_pending_command():
 
 def dispatch_command(action: str, params: dict) -> dict:
     """Route command to appropriate handler and return result."""
+
+    if action == "piano.getTarget":
+        import ui
+        if not ui.getFocused(3):  # widPianoRoll
+            raise ValueError("Focus the intended Piano roll before editing.")
+        return {"target": _sync_target()}
 
     # Transport commands
     if action == "transport.start":
@@ -132,7 +186,7 @@ def dispatch_command(action: str, params: dict) -> dict:
         return fl_mcp_channels.handle_channels_set_grid_bit(params)
     elif action == "channels.getStepSequence":
         return fl_mcp_channels.handle_channels_get_step_sequence(params)
-    elif action == "channels.setStepSequence":
+    elif action in ("channels.setStepSequence", "channels.replaceStepSequence"):
         return fl_mcp_channels.handle_channels_set_step_sequence(params)
 
     # Plugin commands

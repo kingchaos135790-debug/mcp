@@ -10,6 +10,7 @@ import time
 from uuid import uuid4
 
 from ..bridge import SETTINGS
+from ..locking import QUEUE_TIMEOUT, current_dispatch
 from ..trigger import send_shortcut
 
 SCRIPTS = SETTINGS / "Piano roll scripts"
@@ -75,65 +76,115 @@ def _validate(request: dict):
 
 def _pending() -> list[dict]:
     queue = _read(SCRIPTS / REQUEST, [])
-    if isinstance(queue, dict):
-        queue = [queue]
     if not isinstance(queue, list) or any(not isinstance(item, dict) for item in queue):
         raise ValueError("Invalid Piano roll queue. Inspect it before clearing.")
     last = _read(SCRIPTS / "mcp_consumed.json")
-    if last:
-        for i, item in enumerate(queue):
-            if item.get("request_id") == last:
-                return queue[i + 1:]
+    failed = _read(SCRIPTS / "mcp_failed.json", {}).get("request_id")
+    for i in reversed(range(len(queue))):
+        key = queue[i].get("request_id")
+        if key and key in (last, failed):
+            return queue[i + 1:]
     return queue
 
 
-def _append(batch: list[dict]) -> str:
-    request_id = uuid4().hex
-    batch[-1]["request_id"] = request_id
+def _store(queue: list[dict]) -> None:
     path = SCRIPTS / REQUEST
+    temp = path.with_suffix(".tmp")
+    try:
+        temp.write_text(json.dumps(queue, allow_nan=False), encoding="utf-8")
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _guard(bridge, snapshot_id: str | None) -> dict:
+    state = _read(SCRIPTS / STATE, {})
+    if not snapshot_id or state.get("snapshot_id") != snapshot_id or not state.get("target"):
+        raise ValueError("Refresh ComposeWithLLM and pass the current fl_get_piano_roll_state snapshot_id.")
+    target = bridge.send_command("piano.getTarget").get("target")
+    if not target or state["target"] != target:
+        raise ValueError("Piano roll target changed. Refresh ComposeWithLLM in the intended roll.")
+    return {"snapshot_id": snapshot_id, "target": target}
+
+
+def _check_dispatch():
+    dispatch = current_dispatch.get()
+    if dispatch is not None:
+        dispatch.remaining(dispatch.started + QUEUE_TIMEOUT)
+
+
+def _append(batch: list[dict], auto_trigger: bool, bridge, snapshot_id) -> dict:
+    for item in batch:
+        _validate(item)
+    request = {"request_id": uuid4().hex, "operations": batch}
     with _queue_lock():
-        queue = _pending() + batch
-        for item in queue:
-            _validate(item)
-        temp = path.with_suffix(".tmp")
-        try:
-            temp.write_text(json.dumps(queue, allow_nan=False), encoding="utf-8")
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
-    return request_id
+        queue = _pending()
+        if any("operations" not in row for row in queue):
+            raise ValueError("Legacy queue. Inspect and clear it before submitting new requests.")
+        if auto_trigger and batch[0]["action"] != "refresh" and any("target" in row for row in queue):
+            raise ValueError("Pending destructive request. Apply it explicitly or clear the queue first.")
+        if any(item["action"] in ("clear", "delete_notes") for item in batch):
+            if queue:
+                raise ValueError("Apply or clear pending requests and refresh the snapshot before deleting.")
+            request.update(_guard(bridge, snapshot_id))
+            request["expires"] = time.time() + (TIMEOUT if auto_trigger else 60)
+        _check_dispatch()
+        _store(queue + [request])
+    return request
 
 
-def _submit(batch: list[dict], auto_trigger: bool) -> str:
-    request_id = _append(batch)
+def _withdraw(request: dict) -> None:
+    # Only remove our own unconfirmed operation, never a later submission.
+    with _queue_lock():
+        queue = _pending()
+        kept = [item for item in queue if item["request_id"] != request["request_id"]]
+        if len(kept) != len(queue):
+            _store(kept)
+
+
+def _submit(batch: list[dict], auto_trigger: bool, bridge=None, snapshot_id=None) -> str:
+    request = _append(batch, auto_trigger, bridge, snapshot_id)
     manual = "Run ComposeWithLLM from the target Piano roll's Tools menu."
     if not auto_trigger:
         return f"Queued. {manual}"
-    if not (SCRIPTS / SCRIPT).is_file():
-        return f"Queued. Install {SCRIPT} first."
-    previous = _read(SCRIPTS / RESPONSE, {})
-    reason = send_shortcut(previous.get("pid") if isinstance(previous, dict) else None)
-    if reason:
-        return f"Queued. {reason} {manual}"
-    deadline = time.monotonic() + TIMEOUT
-    while time.monotonic() < deadline:
-        try:
-            result = _read(SCRIPTS / RESPONSE)
-        except (OSError, json.JSONDecodeError):
-            result = None
-        if isinstance(result, dict) and result.get("request_id") == request_id:
-            if result.get("status") != "success":
-                raise RuntimeError(f"ComposeWithLLM failed. Check the score before retrying. {result.get('message')}")
-            return f"ComposeWithLLM confirmed {result['notes_added']} added and {result['notes_deleted']} deleted."
-        time.sleep(0.05)
-    return "No matching ComposeWithLLM reply. Check the score and pending queue before retrying."
+    try:
+        _check_dispatch()
+        if not (SCRIPTS / SCRIPT).is_file():
+            reason = f"Install {SCRIPT} first."
+        else:
+            previous = _read(SCRIPTS / RESPONSE, {})
+            reason = send_shortcut(previous.get("pid") if isinstance(previous, dict) else None)
+        if reason:
+            if "target" in request:
+                raise RuntimeError(f"Destructive edit withdrawn. {reason}")
+            return f"Queued. {reason} {manual}"
+        deadline = time.monotonic() + TIMEOUT
+        while time.monotonic() < deadline:
+            try:
+                result = _read(SCRIPTS / RESPONSE)
+            except (OSError, json.JSONDecodeError):
+                result = None
+            if isinstance(result, dict) and result.get("request_id") == request["request_id"]:
+                if result.get("status") != "success":
+                    raise RuntimeError(f"ComposeWithLLM failed. Check the score before retrying. {result.get('message')}")
+                return f"ComposeWithLLM confirmed {result['notes_added']} added and {result['notes_deleted']} deleted."
+            time.sleep(0.05)
+        if "target" in request:
+            raise RuntimeError("No matching reply. Check the score before retrying the destructive edit.")
+        return "No matching ComposeWithLLM reply. Check the score and pending queue before retrying."
+    except Exception:
+        _withdraw(request)
+        raise
 
 
-def register_piano_roll_tools(mcp) -> None:
+def register_piano_roll_tools(mcp, bridge) -> None:
     @mcp.tool()
-    def fl_send_notes(notes: list[dict], mode: str = "add", auto_trigger: bool = True) -> str:
-        """Queue notes in the open FL Studio Piano roll. Use mode 'add' or 'replace' (clears all first).
+    def fl_send_notes(
+        notes: list[dict], mode: str = "add", auto_trigger: bool = True, snapshot_id: str | None = None,
+    ) -> str:
+        """Queue notes in the open FL Studio Piano roll. Use mode 'add' or 'replace' (replaces the whole score).
 
+        Replace requires snapshot_id from fl_get_piano_roll_state. Read all pages first.
         Each note needs midi (0-127) and duration in quarter notes. Optional time is a
         quarter-note offset (default 0), velocity is 0-1 (default 0.8). Auto-trigger
         repeats the last Piano roll script, which must be ComposeWithLLM.
@@ -142,7 +193,7 @@ def register_piano_roll_tools(mcp) -> None:
             raise ValueError("mode must be 'add' or 'replace'")
         batch = [{"action": "clear"}] if mode == "replace" else []
         batch.append({"action": "add_notes", "notes": notes})
-        return _submit(batch, auto_trigger)
+        return _submit(batch, auto_trigger, bridge, snapshot_id)
 
     @mcp.tool()
     def fl_send_chord(
@@ -160,30 +211,46 @@ def register_piano_roll_tools(mcp) -> None:
         return _submit([request], auto_trigger)
 
     @mcp.tool()
-    def fl_delete_notes(notes: list[dict], auto_trigger: bool = True) -> str:
+    def fl_delete_notes(notes: list[dict], snapshot_id: str, auto_trigger: bool = True) -> str:
         """Queue deletion of notes matching midi and time (in quarter notes).
-        Auto-trigger repeats the last Piano roll script, which must be ComposeWithLLM.
+        Pass snapshot_id from fl_get_piano_roll_state. Auto-trigger repeats ComposeWithLLM.
         """
-        return _submit([{"action": "delete_notes", "notes": notes}], auto_trigger)
+        return _submit([{"action": "delete_notes", "notes": notes}], auto_trigger, bridge, snapshot_id)
 
     @mcp.tool()
-    def fl_clear_piano_roll(auto_trigger: bool = True) -> str:
+    def fl_clear_piano_roll(snapshot_id: str, auto_trigger: bool = True) -> str:
         """Queue deletion of every note in the open Piano roll.
-        Auto-trigger repeats the last script, which must be ComposeWithLLM.
+        Pass snapshot_id from fl_get_piano_roll_state. Auto-trigger repeats ComposeWithLLM.
         """
-        return _submit([{"action": "clear"}], auto_trigger)
+        return _submit([{"action": "clear"}], auto_trigger, bridge, snapshot_id)
 
     @mcp.tool()
-    def fl_get_piano_roll_state() -> dict:
-        """Read the last Piano roll snapshot. Run ComposeWithLLM to refresh it."""
+    def fl_get_piano_roll_state(offset: int = 0, limit: int = 20, snapshot_id: str | None = None) -> dict:
+        """Read a snapshot page. Pass snapshot_id and next_offset as offset for subsequent pages.
+
+        Refresh with ComposeWithLLM first. Read all pages before editing. Clear, delete and
+        replace require this snapshot_id and a matching live project, pattern and channel.
+        """
+        if offset < 0 or not 1 <= limit <= 25:
+            raise ValueError("Use a nonnegative offset and a limit from 1 to 25.")
         state = _read(SCRIPTS / STATE)
-        if state is None:
-            return {"error": "Run ComposeWithLLM in the target Piano roll first."}
+        if not state or not state.get("snapshot_id"):
+            raise ValueError("Run the updated ComposeWithLLM in the target Piano roll first.")
+        if (offset or snapshot_id is not None) and snapshot_id != state["snapshot_id"]:
+            raise ValueError("Snapshot changed or snapshot_id missing. Start at offset 0 again.")
+        total = len(state["notes"])
+        if state["noteCount"] != total or offset > total:
+            raise ValueError("Invalid snapshot or offset. Refresh the Piano roll.")
+        end = min(total, offset + limit)
+        notes = state["notes"][offset:end]
         names = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-        for note in state["notes"]:
+        for note in notes:
             octave, pitch = divmod(note["midi"], 12)
             note["note_name"] = f"{names[pitch]}{octave - 1}"
-        return state
+        return {
+            **state, "notes": notes, "offset": offset, "returned": len(notes),
+            "next_offset": end if end < total else None, "complete": offset == 0 and end == total,
+        }
 
     @mcp.tool()
     def fl_clear_request_queue() -> str:
@@ -213,5 +280,6 @@ def register_piano_roll_tools(mcp) -> None:
             "state_file": str(SCRIPTS / STATE),
             "request_file_exists": (SCRIPTS / REQUEST).exists(),
             "pending_requests": len(_pending()),
+            "last_failed_request": _read(SCRIPTS / "mcp_failed.json", {}).get("request_id"),
             "state_file_exists": (SCRIPTS / STATE).exists(),
         }

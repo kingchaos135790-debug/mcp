@@ -47,7 +47,7 @@ class FLStudioExtension:
         register_mixer_tools(tools, bridge)
         register_plugin_tools(tools, bridge)
         register_arrangement_tools(tools, bridge)
-        register_piano_roll_tools(tools)
+        register_piano_roll_tools(tools, bridge)
 
     async def start(self, context: ServerContext) -> None:
         pass

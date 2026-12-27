@@ -2,6 +2,7 @@
 
 import channels
 import midi
+import patterns
 
 
 # Channel
@@ -206,29 +207,47 @@ def handle_channels_set_grid_bit(params: dict) -> dict:
     }
 
 
+def _pattern_steps() -> int:
+    steps = patterns.getPatternLength(patterns.patternNumber())
+    if type(steps) is not int or not 1 <= steps <= 512:
+        raise ValueError("Cannot determine a current pattern length of 1-512 steps.")
+    return steps
+
+
+def _read_steps(channel, steps):
+    return [channels.getGridBit(channel, i, True) == 1 for i in range(steps)]
+
+
 def handle_channels_get_step_sequence(params: dict) -> dict:
-    """Get step sequence for a channel."""
+    """Read a bounded span or the whole current pattern."""
     channel = params.get("channel", 0)
     steps = params.get("steps", 16)
-    sequence = []
-
-    for i in range(steps):
-        sequence.append(channels.getGridBit(channel, i, True) == 1)
-
-    return {"sequence": sequence}
+    if steps is None:
+        steps = _pattern_steps()
+    if type(steps) is not int or not 1 <= steps <= 512:
+        raise ValueError("steps must be an integer from 1 to 512.")
+    return {"sequence": _read_steps(channel, steps)}
 
 
 def handle_channels_set_step_sequence(params: dict) -> dict:
-    """Set complete step sequence for a channel."""
-    channel = params.get("channel", 0)
-    pattern = params.get("pattern", [])
+    """Reject ambiguous writes before changing any step in the current pattern."""
+    channel = params.get("channel")
+    pattern = params.get("pattern")
+    if type(channel) is not int or not 0 <= channel < channels.channelCount(True):
+        raise ValueError("Use a valid global channel index.")
+    steps = _pattern_steps()
+    if not isinstance(pattern, list) or len(pattern) != steps or any(type(bit) is not bool for bit in pattern):
+        raise ValueError(f"The current pattern requires exactly {steps} boolean steps. "
+                         "Use fl_set_grid_bit to edit a single step.")
 
+    before = _read_steps(channel, steps)
     for i, value in enumerate(pattern):
-        channels.setGridBit(channel, i, 1 if value else 0, True)
-
-    active_steps = sum(pattern)
+        if value != before[i]:
+            channels.setGridBit(channel, i, int(value), True)
+    if _read_steps(channel, steps) != pattern:
+        raise RuntimeError("FL Studio did not apply the complete sequence. Check the channel before retrying.")
     return {
-        "active_steps": active_steps,
-        "total_steps": len(pattern),
+        "active_steps": sum(pattern),
+        "total_steps": steps,
         "channel_name": channels.getChannelName(channel, True),
     }

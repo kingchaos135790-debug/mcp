@@ -2,20 +2,42 @@
 
 from __future__ import annotations
 
+import asyncio
 from functools import wraps
-from threading import Lock
 
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-# FastMCP runs synchronous tools in worker threads. The FL controller and Piano
-# roll each expose a single request/response pair shared by every MCP session.
-_FL_LOCK = Lock()
+from .locking import Dispatch, QUEUE_TIMEOUT
 
 
 class FLToolRegistry:
     def __init__(self, mcp: FastMCP):
         self.mcp = mcp
+        self._queue = asyncio.Lock()
+
+    def _finished(self, worker):
+        self._queue.release()
+        # The caller may have gone away before the worker raised.
+        if not worker.cancelled():
+            worker.exception()
+
+    async def _run(self, fn, args, kwargs):
+        dispatch = Dispatch()
+        # Wait outside the thread pool. Cancelled waiters never start a worker.
+        try:
+            async with asyncio.timeout(QUEUE_TIMEOUT):
+                await self._queue.acquire()
+        except TimeoutError as exc:
+            raise TimeoutError("FL request expired in the local queue before dispatch.") from exc
+        worker = asyncio.create_task(asyncio.to_thread(dispatch.invoke, fn, args, kwargs))
+        # Retain the slot until any in-flight MIDI exchange actually finishes.
+        worker.add_done_callback(self._finished)
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            dispatch.cancelled.set()
+            raise
 
     def tool(self):
         def register(fn):
@@ -24,9 +46,8 @@ class FLToolRegistry:
             }
 
             @wraps(fn)
-            def serialized(*args, **kwargs):
-                with _FL_LOCK:
-                    return fn(*args, **kwargs)
+            async def serialized(*args, **kwargs):
+                return await self._run(fn, args, kwargs)
 
             self.mcp.tool(
                 name=fn.__name__,

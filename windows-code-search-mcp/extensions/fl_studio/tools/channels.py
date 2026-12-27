@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
+
+from pydantic import Field, StrictBool
 
 if TYPE_CHECKING:
     from ..bridge import FLStudioBridge
     from ..registry import FLToolRegistry
+
+
+StepCount = Annotated[int, Field(strict=True, ge=1, le=512)]
+StepSequence = Annotated[list[StrictBool], Field(min_length=1, max_length=512)]
 
 
 def register_channel_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None:
@@ -301,12 +307,12 @@ def register_channel_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> Non
         return f"Channel '{channel_name}' step {position} {'enabled' if value else 'disabled'}"
 
     @tools.tool()
-    def fl_get_step_sequence(channel: int, steps: int = 16) -> list[bool]:
+    def fl_get_step_sequence(channel: int, steps: StepCount | None = 16) -> list[bool]:
         """Get the step sequence pattern for a channel.
 
         Args:
             channel: Channel index (global)
-            steps: Number of steps to retrieve (default 16)
+            steps: Number of steps (1-512, default 16). Pass null for the entire current pattern.
         """
         result = bridge.send_command("channels.getStepSequence", {
             "channel": channel,
@@ -316,14 +322,16 @@ def register_channel_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> Non
         return result.get("sequence", [])
 
     @tools.tool()
-    def fl_set_step_sequence(channel: int, pattern: list[bool]) -> str:
-        """Set a complete step sequence pattern for a channel.
+    def fl_set_step_sequence(channel: int, pattern: StepSequence) -> str:
+        """Replace every step of the current pattern for one channel.
 
         Args:
             channel: Channel index (global)
-            pattern: List of boolean values for each step (True = on, False = off)
+            pattern: One boolean per step, matching the current pattern length.
+                Read fl_get_step_sequence with steps=null first. For individual edits use fl_set_grid_bit.
         """
-        result = bridge.send_command("channels.setStepSequence", {
+        # Older controllers only wrote a prefix. They must reject this action.
+        result = bridge.send_command("channels.replaceStepSequence", {
             "channel": channel,
             "pattern": pattern,
         })

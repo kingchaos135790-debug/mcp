@@ -7,13 +7,19 @@ The `fl_studio` [toolset](../../README.md#toolsets) contains 61 `fl_*` tools. Br
 1. Run FL Studio once using its default user data folder. From `windows-code-search-mcp`, run `..\Windows-MCP\.venv\Scripts\python.exe extensions\fl_studio\install.py`. Back up and move any conflicting scripts first.
 2. Start [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html), create one port named `FLStudioMCP`, and keep the app running. For another dedicated port, set `FL_STUDIO_MIDI_PORT` on the node to its exact name.
 3. In FL Studio, press **F10** and open **MIDI**. Select the matching input, choose **FL Studio MCP Controller** and enable it. If missing, refresh the device list or reopen FL Studio.
-4. Restart the MCP node after installing the extension and refresh the client's tool list. Run `call_toolset_tool` with `{"toolset":"fl_studio","tool_name":"fl_connection_status"}`. A live reply confirms the link.
+4. Reload the FL controller after script changes. Restart the MCP node and gateway after upgrading both, then refresh the client's tool list. Run `call_toolset_tool` with `{"toolset":"fl_studio","tool_name":"fl_connection_status"}`. A live reply confirms the link.
 
 ## Piano roll
 
-Run **ComposeWithLLM** from the target Piano roll’s **Tools** menu once per session and again after using another script. Keep that Piano roll focused. Auto-trigger uses **Ctrl+Alt+Y** to repeat the last script. With `auto_trigger=false`, apply the queue manually. `fl_get_piano_roll_state` reads the last exported snapshot.
+1. Run **ComposeWithLLM** from **Tools** in the intended Piano roll. Keep it focused. Auto-trigger uses **Ctrl+Alt+Y**, which repeats the last script. Run ComposeWithLLM again after using a different script.
+2. Read `fl_get_piano_roll_state`. Follow `next_offset` using `offset` and the same `snapshot_id` until it is null. The default page holds 20 notes. Reduce `limit` if the gateway rejects a large page.
+3. Pass that `snapshot_id` to clear, delete or replace. These edits require an active controller, a matching project, pattern, channel and unchanged score. With `auto_trigger=false`, apply a destructive edit manually within 60 seconds.
 
-The queue is shared by this Windows user. Verify the target pattern and pending requests before triggering. Use `fl_clear_request_queue` to discard pending edits. After a timeout, check the project before retrying.
+Inspect the score after a timeout. Check `fl_get_piano_roll_info` for queued edits and use `fl_clear_request_queue` to discard them. A failed edit stops the batch, leaving later requests pending. The scripts folder contains the latest pre-edit score in `mcp_before.json`, failure details in `mcp_failed.json`, and a separate `mcp_recovery_*.json` if rollback fails.
+
+## Step sequencer and plugins
+
+Read the full pattern with `fl_get_step_sequence` and `steps=null`. Supply one boolean per step to `fl_set_step_sequence`, or use `fl_set_grid_bit` to edit one step. For plugins, `slot_index=-1` selects a channel generator and nonnegative indices select mixer slots.
 
 ## Source and tests
 

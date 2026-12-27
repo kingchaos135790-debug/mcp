@@ -4,12 +4,17 @@ import midi
 import plugins
 
 
-# Plugin
+def _slot_index(params):
+    slot = params.get("slot_index", -1)
+    if type(slot) is not int or slot < -1:
+        raise ValueError("slot_index must be -1 for a channel or a nonnegative mixer slot.")
+    return slot
+
 
 def handle_plugins_is_valid(params: dict) -> dict:
     """Check if plugin exists at location."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     if slot_index >= 0:
@@ -23,7 +28,7 @@ def handle_plugins_is_valid(params: dict) -> dict:
 def handle_plugins_get_name(params: dict) -> dict:
     """Get plugin name."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     # getPluginName's 3rd argument is userName, NOT useGlobalIndex:
@@ -40,7 +45,7 @@ def handle_plugins_get_name(params: dict) -> dict:
 def handle_plugins_get_param_count(params: dict) -> dict:
     """Get number of plugin parameters."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     if slot_index >= 0:
@@ -54,7 +59,7 @@ def handle_plugins_get_param_count(params: dict) -> dict:
 def handle_plugins_get_params(params: dict) -> dict:
     """Get all plugin parameters."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
     max_params = params.get("max_params", 50)
 
@@ -92,7 +97,7 @@ def handle_plugins_get_param_value(params: dict) -> dict:
     """Get specific parameter value."""
     param_index = params.get("param_index", 0)
     plugin_index = params.get("plugin_index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     if slot_index >= 0:
@@ -117,7 +122,7 @@ def handle_plugins_set_param_value(params: dict) -> dict:
     param_index = params.get("param_index", 0)
     value = params.get("value", 0.0)
     plugin_index = params.get("plugin_index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     # setParamValue's 5th argument is pickupMode, NOT useGlobalIndex:
@@ -145,7 +150,7 @@ def handle_plugins_set_param_value(params: dict) -> dict:
 def handle_plugins_get_preset_count(params: dict) -> dict:
     """Get number of plugin presets."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     if slot_index >= 0:
@@ -159,7 +164,7 @@ def handle_plugins_get_preset_count(params: dict) -> dict:
 def handle_plugins_next_preset(params: dict) -> dict:
     """Switch to next preset."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     if slot_index >= 0:
@@ -175,7 +180,7 @@ def handle_plugins_next_preset(params: dict) -> dict:
 def handle_plugins_prev_preset(params: dict) -> dict:
     """Switch to previous preset."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     if slot_index >= 0:
@@ -191,7 +196,7 @@ def handle_plugins_prev_preset(params: dict) -> dict:
 def handle_plugins_get_color(params: dict) -> dict:
     """Get plugin color."""
     index = params.get("index", 0)
-    slot_index = params.get("slot_index", -1)
+    slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
 
     # getColor's 3rd argument is the colour flag and its 4th is paramIndex

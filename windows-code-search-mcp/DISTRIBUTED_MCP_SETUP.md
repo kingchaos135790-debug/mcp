@@ -116,6 +116,8 @@ installation directory; existing `WINDOWS_MCP_DIR`, `SEARCH_ENGINE_DIR`, `NODE_E
 The gateway persists each node's last verified identity and MCP tool schemas in
 `node-schema-cache.json` next to `devices.json` by default. Cached host schemas are restored
 before network health checks, so the routed tool surface stays stable across gateway restarts.
+The cache stores the complete verified schema. The gateway applies the current device allowlist on load.
+Older filtered caches need one successful online refresh after upgrade.
 Periodic monitoring uses the node's private `/__node_health` route and does not call
 `list_tools`; schema discovery runs only when the node's `tool_contract` hash changes, when no
 verified cache exists, or when an explicit schema refresh is requested. Set
@@ -165,6 +167,10 @@ The gateway never retries a tool call automatically. A timeout or dropped connec
 occur after an edit/shell operation succeeded; inspect the remote outcome before retrying.
 Aggregate searches return partial results and per-device errors. Cancelling a request stops
 waiting but may not terminate a search subprocess already running on the node.
+Upgrade both gateway and node for per-call PowerShell and toolset cancellation. Cancelling a queued FL
+command prevents dispatch. Commands already sent to FL Studio can still take effect.
+The gateway flags clipped results in `_meta["windows-mcp/truncated"]`. Oversized Piano roll pages
+return an error so the caller can retry with a smaller page.
 
 Chat identity is forwarded across the private hop; gateway OAuth tokens, cookies and gateway
 transport IDs are not. Desktop, clipboard and shell state remain shared within each machine.
