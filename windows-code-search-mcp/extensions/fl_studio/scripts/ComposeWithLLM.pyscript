@@ -1,0 +1,132 @@
+"""Apply the Windows MCP Piano roll queue, then export a fresh snapshot.
+
+Adapted from karl-andres/fl-studio-mcp and calvinw/fl-studio-mcp (MIT).
+Run manually from Piano roll > Tools before using Ctrl+Alt+Y to repeat it.
+"""
+
+import json
+import os
+from pathlib import Path
+
+import flpianoroll as flp
+
+SCRIPTS = Path.home() / "Documents" / "Image-Line" / "FL Studio" / "Settings" / "Piano roll scripts"
+REQUEST = SCRIPTS / "mcp_request.json"
+RESPONSE = SCRIPTS / "mcp_response.json"
+STATE = SCRIPTS / "piano_roll_state.json"
+CONSUMED = SCRIPTS / "mcp_consumed.json"
+
+
+def _publish(path, data):
+    # File deletion and renaming are restricted in FL Studio.
+    path.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
+
+
+def export_piano_roll_state():
+    ppq = flp.score.PPQ
+    notes = []
+    for i in range(flp.score.noteCount):
+        note = flp.score.getNote(i)
+        notes.append({
+            "number": note.number,
+            "midi": note.number,
+            "time": note.time / ppq,
+            "time_ticks": note.time,
+            "duration": note.length / ppq,
+            "length_ticks": note.length,
+            "velocity": note.velocity,
+            "pan": note.pan,
+            "color": note.color,
+            "fcut": note.fcut,
+            "fres": note.fres,
+            "slide": note.slide,
+            "porta": note.porta,
+            "pitchofs": note.pitchofs,
+            "selected": note.selected,
+            "muted": note.muted,
+        })
+    _publish(STATE, {"ppq": ppq, "noteCount": len(notes), "notes": notes})
+
+
+def _prepare(request):
+    """Convert the full queue to ticks and note objects before any destructive edit."""
+    action = request["action"]
+    if action in ("clear", "refresh"):
+        return action, None
+    if action not in ("add_notes", "add_chord", "delete_notes") or not request["notes"]:
+        raise ValueError("Unknown or empty Piano roll request")
+
+    ppq = flp.score.PPQ
+    notes = []
+    for data in request["notes"]:
+        pitch = data["midi"]
+        if type(pitch) is not int or not 0 <= pitch <= 127:
+            raise ValueError("Invalid MIDI pitch")
+        if action == "delete_notes":
+            notes.append((pitch, round(ppq * data["time"])))
+            continue
+        if action == "add_chord":
+            start = request.get("time", 0) + data.get("offset", 0)
+            duration = data.get("duration", request.get("duration", 1))
+        else:
+            start = data.get("time", data.get("offset", 0))
+            duration = data["duration"]
+        velocity = data.get("velocity", 0.8)
+        if not (start >= 0 and duration > 0 and 0 <= velocity <= 1):
+            raise ValueError("Invalid note time, duration or velocity")
+        note = flp.Note()
+        note.number = pitch
+        note.time = round(ppq * start)
+        note.length = max(1, round(ppq * duration))
+        note.velocity = velocity
+        notes.append(note)
+    return action, set(notes) if action == "delete_notes" else notes
+
+
+def _take_requests(reply):
+    # The node owns the queue. FL reads a snapshot and advances a separate
+    # cursor, so a manual run cannot overwrite a concurrent append.
+    if not REQUEST.exists():
+        return []
+    requests = json.loads(REQUEST.read_text(encoding="utf-8"))
+    if isinstance(requests, dict):
+        requests = [requests]
+    if CONSUMED.exists():
+        last = json.loads(CONSUMED.read_text(encoding="utf-8"))
+        for i, item in enumerate(requests):
+            if item.get("request_id") == last:
+                requests = requests[i + 1:]
+                break
+    if not requests:
+        return []
+    reply["request_id"] = requests[-1].get("request_id")
+    batch = [_prepare(item) for item in requests]
+    if not reply["request_id"]:
+        raise ValueError("Use fl_trigger_script to submit a legacy queue.")
+    # Mark consumed before starting edits. Never replay a partially applied batch.
+    _publish(CONSUMED, reply["request_id"])
+    return batch
+
+
+def apply(form=None):
+    reply = {"status": "success", "pid": os.getpid(), "notes_added": 0, "notes_deleted": 0}
+    try:
+        batch = _take_requests(reply)
+        for action, notes in batch:
+            if action == "refresh":
+                continue
+            if action in ("clear", "delete_notes"):
+                for i in range(flp.score.noteCount - 1, -1, -1):
+                    note = flp.score.getNote(i)
+                    if action == "clear" or (note.number, note.time) in notes:
+                        flp.score.deleteNote(i)
+                        reply["notes_deleted"] += 1
+            else:
+                for note in notes:
+                    flp.score.addNote(note)
+                    reply["notes_added"] += 1
+        reply["requests_processed"] = len(batch)
+        export_piano_roll_state()
+    except Exception as exc:
+        reply.update(status="error", message=str(exc))
+    _publish(RESPONSE, reply)

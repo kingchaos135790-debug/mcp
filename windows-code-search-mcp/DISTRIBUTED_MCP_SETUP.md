@@ -75,6 +75,14 @@ Do not place passwords, private keys or OAuth secrets in the device registry. Op
 Omitting it permits all node tools. An empty list permits none. This restricts tools,
 not filesystem paths or the authority of a permitted PowerShell tool.
 
+For a restricted device, include the toolset entry points and each permitted member by exact qualified name. This example allows only the FL Studio connection check.
+
+```json
+"allowed_tools": ["get_toolset", "call_toolset_tool", "fl_studio.fl_connection_status"]
+```
+
+The gateway filters discovery and checks calls against the target device's list. Granting the entry points alone grants no members.
+
 Set the existing OAuth environment variables for the public gateway, then launch:
 
 ```powershell

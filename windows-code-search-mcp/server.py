@@ -157,10 +157,25 @@ def create_server_app(host: str, port: int):
     from server_extensions import FileEditExtension, SearchExtension, WindowsDesktopExtension, WorkspaceSummaryExtension
 
     from extensions.code_context import CodeContextExtension
+    from extensions.fl_studio import FLStudioExtension
+    from extensions.toolsets import Toolset, ToolsetsExtension
 
     if config.mode not in {"", "local"}:
         raise ValueError("Only MODE=local is supported by windows-code-search-mcp")
-    extensions = [SearchExtension(), CodeContextExtension(), FileEditExtension(), WorkspaceSummaryExtension(), WindowsDesktopExtension()]
+    extensions = [
+        SearchExtension(),
+        CodeContextExtension(),
+        FileEditExtension(),
+        WorkspaceSummaryExtension(),
+        WindowsDesktopExtension(),
+        ToolsetsExtension(
+            Toolset(
+                "fl_studio",
+                "FL Studio transport, mixer, channels, plugins, patterns, playlist and Piano roll.",
+                FLStudioExtension(),
+            ),
+        ),
+    ]
     return ServerApp(config, extensions)
 
 

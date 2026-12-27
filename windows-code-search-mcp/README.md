@@ -3,6 +3,7 @@
 Single MCP server that combines:
 
 - Windows desktop/system tools from `Windows-MCP`
+- [FL Studio tools and controller setup](extensions/fl_studio/README.md) for playback, channels, mixer, plugins, arrangement and Piano roll
 - code search/indexing tools from `ripgrep-treesitter-qdrant-mcp`
 
 It reuses the Windows-MCP OAuth environment format and does not modify the original `Windows-MCP` source tree.
@@ -31,6 +32,22 @@ for the node/gateway launchers, SSH configuration, validation and operational li
 - `vscode-bridge-extension` - starter VS Code extension for context-window and IDE bridge sync
 - `..\\launch_windows_code_search_chatgpt_python.bat` - ChatGPT/OAuth launcher
 - `..\\open_windows_code_search_repo_manager.bat` - open the local repo manager window
+
+## Toolsets
+
+Core Windows and search tools stay directly available. Integrations share two MCP tools. These examples show the JSON arguments for each call.
+
+| Action | Tool | Arguments |
+| --- | --- | --- |
+| List integrations | `get_toolset` | `{}` |
+| Browse members | `get_toolset` | `{"toolset":"fl_studio"}` |
+| Search members | `get_toolset` | `{"toolset":"fl_studio","query":"mixer"}` |
+| Inspect schema and safety hints | `get_toolset` | `{"toolset":"fl_studio","tool_name":"fl_get_mixer_track_info"}` |
+| Run a member | `call_toolset_tool` | `{"toolset":"fl_studio","tool_name":"fl_get_mixer_track_info","arguments":{"track":0}}` |
+
+Use `next_offset` as the next `offset` until it is null. Pages default to 20 entries and allow up to 25. Omit `arguments` for tools with no inputs. On the gateway, pass the same top-level `device_id` for discovery and execution. See [device permissions](DISTRIBUTED_MCP_SETUP.md).
+
+To add another integration, register `Toolset("name", "description", YourExtension())` inside the existing `ToolsetsExtension` in `server.py`. Each extension registers its tools on a private FastMCP server. Names may repeat across toolsets.
 
 ## Extending the server
 

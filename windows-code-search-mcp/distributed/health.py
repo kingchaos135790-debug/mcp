@@ -47,7 +47,7 @@ def register_node_health(mcp, context) -> None:
                 and shutil.which(context.config.node_exe)
             ),
             "managed_repository_count": len(repositories),
-            "capabilities": ["search", "indexing", "file_edits", "workspace", "desktop", "powershell"],
+            "capabilities": ["search", "indexing", "file_edits", "workspace", "desktop", "powershell", "toolsets", "fl_studio"],
         }
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))

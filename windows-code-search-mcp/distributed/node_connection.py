@@ -126,6 +126,7 @@ class BoundedProxyTool(ProxyTool):
         try:
             async with asyncio.timeout(connection.call_timeout):
                 async with connection.slots:
+                    arguments = connection.scoped_arguments(self.name, arguments)
                     result = await super().run(arguments, context)
                     return connection.clamp_tool_result(result)
         except Exception as exc:
@@ -361,9 +362,29 @@ class NodeConnection(Provider):
     async def get_tasks(self):
         return []
 
-    async def call(self, name: str, arguments: dict):
+    def scoped_arguments(self, name: str, arguments: dict) -> dict:
+        """Apply the target device's policy before forwarding either kind of call."""
         if not self.device.permits(name):
             raise ValueError(f"Tool {name} is not allowed on {self.device.device_id}")
+        allowed = self.device.allowed_tools
+        if allowed is None:
+            return arguments
+        if name == "call_toolset_tool":
+            group, member = arguments.get("toolset"), arguments.get("tool_name")
+            if not isinstance(group, str) or not isinstance(member, str) or f"{group}.{member}" not in allowed:
+                raise ValueError(f"Toolset member is not allowed on {self.device.device_id}")
+        elif name == "get_toolset":
+            members = [entry for entry in allowed if "." in entry]
+            requested = arguments.get("members")
+            if requested is not None:
+                if not isinstance(requested, list):
+                    raise ValueError("members must be a list of qualified tool names")
+                members = [entry for entry in members if entry in requested]
+            return {**arguments, "members": members}
+        return arguments
+
+    async def call(self, name: str, arguments: dict):
+        arguments = self.scoped_arguments(name, arguments)
         async with asyncio.timeout(self.call_timeout):
             async with self.slots:
                 async with self.client() as client:
