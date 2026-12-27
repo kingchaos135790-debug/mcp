@@ -86,6 +86,13 @@ class ToolsetsExtension:
                 raise ToolError(f"Unknown toolset {toolset!r}. Call get_toolset with no arguments.")
             return servers[toolset]
 
+        # Only integrations with a dispatcher hook receive a resolver. Ordinary
+        # members remain private and can never fall through to a core tool.
+        for group in self.groups.values():
+            binder = getattr(group.extension, "bind_tool_resolver", None)
+            if binder is not None:
+                binder(lambda name: resolve(name) if name else mcp)
+
         @mcp.tool(annotations=ToolAnnotations(
             readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False,
         ))

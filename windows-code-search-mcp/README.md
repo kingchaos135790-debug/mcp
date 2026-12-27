@@ -70,6 +70,57 @@ desktops cannot be controlled, and Windows may reject higher-integrity targets.
 
 To add another integration, register `Toolset("name", "description", YourExtension())` inside the existing `ToolsetsExtension` in `server.py`. Each extension registers its tools on a private FastMCP server. Names may repeat across toolsets.
 
+### Timing and screen recording
+
+`sync` works with permitted tools on one PC. Omit `toolset` for core tools. Use
+`RunParallel` for concurrent calls, `ScheduleAction` for a single delayed call, or
+`RunSynchronized` for an ordered plan. Each plan supports 1-8 actions with up to
+60 seconds of scheduled delay. All three wait for results. `GetTimingReport`
+accepts a `run_id` for 10 minutes (last 64 runs). Reports exclude arguments and results.
+
+Example for a stopped FL project with a verified window handle, using `call_toolset_tool`:
+
+```json
+{
+  "toolset": "sync",
+  "tool_name": "RunSynchronized",
+  "arguments": {
+    "actions": [
+      {"toolset": "recording", "tool_name": "StartRecording",
+       "arguments": {"source": "window", "hwnd": 12345, "fps": 30, "max_seconds": 15}},
+      {"toolset": "fl_studio", "tool_name": "fl_play", "after": [0], "offset_ms": 250}
+    ]
+  }
+}
+```
+
+Replace the example HWND. Check transport state first because `fl_play` toggles playback.
+Actions share a local target time unless `after` lists earlier zero-based action indices.
+Offsets start when the last prerequisite returns. Explicit errors and negative readiness
+checks skip dependent actions. A direct dependency on `StartRecording` also checks that
+capture is still active before dispatch. Cancelling the batch stops recordings it started.
+Other completed effects remain. Check results before retrying. Existing input and FL locks
+still apply. Dispatch timestamps measure local calls, not visible or audible onset.
+
+`recording` runs independently and writes silent MJPEG AVI and JSON frame timestamps
+to `E:\Recordings\Windows-MCP` (fallback `~/Videos/Windows-MCP`). Set
+`MCP_RECORDING_DIR` to override. Select a window by HWND, a `region` with
+`[left, top, width, height]` in physical desktop pixels, or explicitly select `desktop`
+for all monitors. Window capture stops on minimize, resize, reparenting or black capture.
+
+- `StartRecording` returns a `recording_id` after writing the first frame. One active
+  recording per node, 1-60 target FPS, 300 seconds or 1 GiB maximum. No audio.
+- `GetRecordingStatus` reports active state and repeated frames. `StopRecording`
+  finalizes early. Use the ID in the same session. IDs last up to an hour after
+  completion (last 12 jobs, until restart). Saved files remain on disk.
+- `GetFrames` returns the latest image while recording. Once stopped, inspect up to
+  six frames by `start_frame` or `start_ns`. For `ExportClip`, pass the second action's
+  `dispatch_ns` as `start_ns` or choose a verified zero-based frame. The original stays
+  intact. `end_frame` is exclusive. Repeated frames retain their source timestamps.
+
+Restart the gateway before the node when deploying. Restricted devices must allow
+both the sync member and every nested tool. Put `device_id` only at the outer level.
+
 ## Extending the server
 
 The server now composes features through extension classes instead of registering

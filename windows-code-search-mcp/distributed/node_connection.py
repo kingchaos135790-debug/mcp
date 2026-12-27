@@ -232,12 +232,14 @@ class NodeConnection(Provider):
                 content.append(block)
                 used += len(text)
                 continue
-            content.append(block.model_copy(update={"text": self._clip_text(text, remaining)}))
+            if remaining:
+                content.append(block.model_copy(update={"text": self._clip_text(text, remaining)}))
             flags = meta.get("windows-mcp/truncated")
             if not isinstance(flags, dict):
                 flags = {}
             meta["windows-mcp/truncated"] = {**flags, "text": True}
-            break
+            # Keep media blocks that follow a clipped sync timing report.
+            used = text_budget
 
         return ToolResult(content=content, structured_content=structured, meta=meta or None)
 
@@ -380,18 +382,60 @@ class NodeConnection(Provider):
     async def get_tasks(self):
         return []
 
+    def _authorize_sync(self, member: str, payload: object) -> None:
+        """Check the whole batch before forwarding it. Never trust node-side coercion."""
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, dict) or "device_id" in payload:
+            raise ValueError("Sync arguments must be an object on the selected device")
+        if member == "GetTimingReport":
+            if "action" in payload or "actions" in payload:
+                raise ValueError("Timing reports do not accept actions")
+            return
+        if member == "ScheduleAction" and "actions" not in payload:
+            actions = [payload.get("action")]
+        elif member in {"RunParallel", "RunSynchronized"} and "action" not in payload:
+            actions = payload.get("actions")
+        else:
+            raise ValueError("Unsupported sync operation or action shape")
+        if not isinstance(actions, list) or not actions:
+            raise ValueError("Expected a nonempty list of sync actions")
+
+        for action in actions:
+            if not isinstance(action, dict) or "device_id" in action:
+                raise ValueError("Expected a local sync action object")
+            group = action.get("toolset", "")
+            tool = action.get("tool_name")
+            params = action.get("arguments", {})
+            if not isinstance(group, str) or not isinstance(tool, str) or not tool:
+                raise ValueError("Invalid sync target")
+            if not isinstance(params, dict) or "device_id" in params:
+                raise ValueError("Expected local sync tool arguments")
+            if group == "sync" or tool in {
+                "call_toolset_tool", "get_toolset", "node_health",
+                "list_devices", "device_health", "distributed_code_search",
+            }:
+                raise ValueError("Sync cannot invoke nested routing, discovery or sync tools")
+            # Unambiguous permission keys use exactly one separator for members.
+            if "." in group or "." in tool:
+                raise ValueError("Use separate toolset and tool_name fields")
+            target = f"{group}.{tool}" if group else tool
+            if not self.device.permits(target):
+                raise ValueError(f"Sync target is not allowed on {self.device.device_id}")
+
     def scoped_arguments(self, name: str, arguments: dict) -> dict:
         """Apply the target device's policy before forwarding either kind of call."""
         if not self.device.permits(name):
             raise ValueError(f"Tool {name} is not allowed on {self.device.device_id}")
         allowed = self.device.allowed_tools
-        if allowed is None:
-            return arguments
         if name == "call_toolset_tool":
             group, member = arguments.get("toolset"), arguments.get("tool_name")
-            if not isinstance(group, str) or not isinstance(member, str) or f"{group}.{member}" not in allowed:
+            if (not isinstance(group, str) or not isinstance(member, str)
+                    or not self.device.permits(f"{group}.{member}")):
                 raise ValueError(f"Toolset member is not allowed on {self.device.device_id}")
-        elif name == "get_toolset":
+            if group == "sync":
+                self._authorize_sync(member, arguments.get("arguments"))
+        elif name == "get_toolset" and allowed is not None:
             members = [entry for entry in allowed if "." in entry]
             requested = arguments.get("members")
             if requested is not None:

@@ -159,6 +159,8 @@ def create_server_app(host: str, port: int):
     from extensions.code_context import CodeContextExtension
     from extensions.computer_use import ComputerUseExtension
     from extensions.fl_studio import FLStudioExtension
+    from extensions.recording import RecordingExtension
+    from extensions.sync import SyncExtension
     from extensions.toolsets import Toolset, ToolsetsExtension
 
     if config.mode not in {"", "local"}:
@@ -179,6 +181,16 @@ def create_server_app(host: str, port: int):
                 "computer_use",
                 "Visible desktop screenshots, guarded clicks, multi-step keyboard and mouse input.",
                 ComputerUseExtension(),
+            ),
+            Toolset(
+                "recording",
+                "Background screen or window video capture, frame inspection and clip export.",
+                RecordingExtension(),
+            ),
+            Toolset(
+                "sync",
+                "Parallel and timed execution across permitted tools on one device.",
+                SyncExtension(),
             ),
         ),
     ]
