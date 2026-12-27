@@ -15,6 +15,10 @@ SETTINGS = Path.home() / "Documents/Image-Line/FL Studio/Settings"
 CONTROLLER = "device_FLStudioMCP.py"
 
 
+class NoControllerReply(RuntimeError):
+    """A trigger was sent, but FL did not reply within the exchange deadline."""
+
+
 class FLStudioBridge:
     def __init__(self, *, settings=SETTINGS, midi=None, port=None, timeout=3.0):
         self.hardware = settings / "Hardware" / "FLStudioMCP"
@@ -23,7 +27,7 @@ class FLStudioBridge:
         self.port = port or os.getenv("FL_STUDIO_MIDI_PORT") or "FLStudioMCP"
         self.timeout = timeout
 
-    def _port_index(self, ports: dict[int, str]) -> int:
+    def port_index(self, ports: dict[int, str]) -> int:
         matches = [i for i, name in ports.items() if name.casefold() == self.port.casefold()]
         if len(matches) != 1:
             raise RuntimeError(
@@ -32,26 +36,29 @@ class FLStudioBridge:
             )
         return matches[0]
 
-    def status(self) -> dict:
-        status = {
+    def connection_info(self, error=None) -> dict:
+        return {
             "connected": False,
             "port_name": self.port,
             "available_ports": [],
             "controller_installed": (self.hardware / CONTROLLER).is_file(),
             "piano_roll_installed": self.piano_script.is_file(),
-            "error": None,
+            "error": error,
         }
+
+    def status(self) -> dict:
+        status = self.connection_info()
         try:
             ports = self.midi.ports()
             status["available_ports"] = list(ports.values())
-            self._exchange(self._port_index(ports), "transport.getStatus", {})
+            self._exchange(self.port_index(ports), "transport.getStatus", {})
             status["connected"] = True
         except (OSError, RuntimeError, ValueError) as exc:
             status["error"] = str(exc)
         return status
 
     def send_command(self, action: str, params: dict | None = None) -> dict:
-        return self._exchange(self._port_index(self.midi.ports()), action, params or {})
+        return self._exchange(self.port_index(self.midi.ports()), action, params or {})
 
     def _exchange(self, index: int, action: str, params: dict) -> dict:
         if not (self.hardware / CONTROLLER).is_file():
@@ -60,6 +67,10 @@ class FLStudioBridge:
         deadline = dispatch.started + self.timeout
         with controller_lock(self.hardware, dispatch, deadline):
             return self._exchange_locked(index, action, params, dispatch, deadline)
+
+    def probe_locked(self, index: int, dispatch: Dispatch, deadline: float) -> None:
+        """Readiness probe for a caller already holding the shared controller lock."""
+        self._exchange_locked(index, "transport.getStatus", {}, dispatch, deadline)
 
     def _exchange_locked(self, index, action, params, dispatch: Dispatch, deadline: float) -> dict:
         request_id = uuid.uuid4().hex
@@ -95,7 +106,7 @@ class FLStudioBridge:
         finally:
             temporary.unlink(missing_ok=True)
             _remove_owned(command, request_id)
-        raise RuntimeError(
+        raise NoControllerReply(
             f"No reply to {action}. Check FL Studio and the FL Studio MCP Controller input. "
             "The command was not retried. Check the project before repeating an edit."
         )

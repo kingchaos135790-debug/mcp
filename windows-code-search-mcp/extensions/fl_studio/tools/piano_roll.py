@@ -224,7 +224,7 @@ def register_piano_roll_tools(mcp, bridge) -> None:
         """
         return _submit([{"action": "clear"}], auto_trigger, bridge, snapshot_id)
 
-    @mcp.tool()
+    @mcp.tool(live=False)
     def fl_get_piano_roll_state(offset: int = 0, limit: int = 20, snapshot_id: str | None = None) -> dict:
         """Read a snapshot page. Pass snapshot_id and next_offset as offset for subsequent pages.
 
@@ -252,7 +252,7 @@ def register_piano_roll_tools(mcp, bridge) -> None:
             "next_offset": end if end < total else None, "complete": offset == 0 and end == total,
         }
 
-    @mcp.tool()
+    @mcp.tool(live=False)
     def fl_clear_request_queue() -> str:
         """Discard pending Piano roll requests without applying them."""
         with _queue_lock():
@@ -266,7 +266,7 @@ def register_piano_roll_tools(mcp, bridge) -> None:
         """
         return _submit([{"action": "refresh"}], True)
 
-    @mcp.tool()
+    @mcp.tool(live=False)
     def fl_get_piano_roll_info() -> dict:
         """Check Piano roll paths, script installation, and queue and snapshot presence."""
         return {

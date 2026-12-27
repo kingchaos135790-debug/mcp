@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 
-from ..locking import current_dispatch
+from ..locking import current_dispatch, studio_launch
 
 ANALYSIS_PYTHON = Path(os.getenv("FL_MCP_ANALYSIS_PYTHON", r"E:\Software\Music\MCP analysis\venv\Scripts\python.exe"))
 FL_EXE = Path(os.getenv("FL_MCP_EXECUTABLE", r"E:\Software\FLStudio\FL64.exe"))
@@ -54,6 +54,11 @@ def analyze_file(path, seconds, musical):
 
 
 def render_file(path, timeout):
+    with studio_launch():
+        return _render_file(path, timeout)
+
+
+def _render_file(path, timeout):
     import psutil
     if not 5 <= timeout <= 300:
         raise ValueError("Render timeout must be 5-300 seconds")

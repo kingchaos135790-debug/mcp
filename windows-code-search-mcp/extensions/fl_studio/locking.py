@@ -63,3 +63,23 @@ def controller_lock(hardware: Path, dispatch: Dispatch, deadline: float):
                 dispatch.cancelled.wait(min(remaining, 0.02))
         dispatch.remaining(deadline)
         yield
+
+
+@contextmanager
+def studio_launch():
+    """Prevent interactive startup racing a command-line render on this desktop."""
+    if os.name != "nt":
+        yield
+        return
+    import win32event
+
+    mutex = win32event.CreateMutex(None, False, r"Local\WindowsMCP.FLStudio.Launch")
+    try:
+        if win32event.WaitForSingleObject(mutex, 0) == win32event.WAIT_TIMEOUT:
+            raise RuntimeError("Wait for FL Studio startup or command-line rendering to finish.")
+        try:
+            yield
+        finally:
+            win32event.ReleaseMutex(mutex)
+    finally:
+        mutex.Close()

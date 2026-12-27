@@ -5,9 +5,17 @@ The `fl_studio` [toolset](../../README.md#toolsets) contains 85 `fl_*` tools. Br
 ## Setup on each music PC
 
 1. Run FL Studio once using its default user data folder. From `windows-code-search-mcp`, run `..\Windows-MCP\.venv\Scripts\python.exe extensions\fl_studio\install.py`. Back up and move any conflicting scripts first.
-2. Start [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html), create one port named `FLStudioMCP`, and keep the app running. For another dedicated port, set `FL_STUDIO_MIDI_PORT` on the node to its exact name.
+2. In [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html), create one port named `FLStudioMCP`. For another dedicated port, set `FL_STUDIO_MIDI_PORT` on the node to its exact name.
 3. In FL Studio, press **F10** and open **MIDI**. Select the matching input, choose **FL Studio MCP Controller** and enable it. If missing, refresh the device list or reopen FL Studio.
 4. Reload the FL controller after script changes. Restart the MCP node and gateway after upgrading both, then refresh the client's tool list. Run `call_toolset_tool` with `{"toolset":"fl_studio","tool_name":"fl_connection_status"}`. A live reply confirms the link.
+
+## On-demand startup
+
+The first live call starts loopMIDI if its port is missing, waits for the exact port and opens FL Studio if needed. MCP waits up to 35 seconds for a controller reply and retries only read-only probes. It dismisses the Welcome wizard only in a newly launched FL instance. Other dialogs need your attention. Both apps stay open independently of the MCP node.
+
+- Use `fl_connect` before timing-sensitive actions. Pass `auto_start=false` to `fl_connection_status` or `fl_get_windows` for diagnostics without launching either app.
+- Discovery, local analysis, catalog and snapshot reads, and manual Piano roll queues never launch either app. Run command-line renders separately with FL Studio closed.
+- Defaults are `E:\Software\FLStudio\FL64.exe` and `E:\Software\FLStudio\loopMIDI\loopMIDI.exe`. Override them on the node with `FL_MCP_EXECUTABLE` and `FL_MCP_LOOPMIDI_EXECUTABLE`. Set `FL_MCP_AUTO_START=0` to disable automatic launches.
 
 ## Piano roll
 

@@ -59,7 +59,7 @@ class PianoRollTests(unittest.TestCase):
         with patch.dict(sys.modules, flpianoroll=api), patch.object(Path, "home", return_value=home):
             self.apply = runpy.run_path(str(script))["apply"]
         (self.scripts / piano.SCRIPT).touch()
-        self.tools = SimpleNamespace(tool=lambda: lambda fn: setattr(self.tools, fn.__name__, fn))
+        self.tools = SimpleNamespace(tool=lambda **options: lambda fn: setattr(self.tools, fn.__name__, fn))
         self.target = {"pid": os.getpid(), "project": "session", "pattern": 1, "channel": 2}
         self.set_target(self.target)
         bridge = SimpleNamespace(send_command=lambda action: {"target": self.target})

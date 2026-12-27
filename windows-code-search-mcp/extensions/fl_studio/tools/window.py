@@ -10,11 +10,11 @@ def register_window_tools(tools,bridge):
     window=FLWindow()
 
     @tools.tool()
-    def fl_get_windows() -> dict:
-        """List visible FL Studio windows and handles, including minimized windows."""
+    def fl_get_windows(auto_start: bool = True) -> dict:
+        """List visible FL windows including minimized ones. Use auto_start=false to inspect a blocked startup."""
         return windows()
 
-    @tools.tool()
+    @tools.tool(live=False)
     def fl_get_window_capture(hwnd: int, max_width: int = 1600, max_height: int = 1200) -> ToolResult:
         """Capture a target FL window; return image and one-use capture_id. Covered-window capture may fail on some plugins."""
         meta,image=window.capture(hwnd,max_width,max_height)
@@ -22,29 +22,29 @@ def register_window_tools(tools,bridge):
                                    ImageContent(type="image",data=image,mimeType="image/png")],
                           structured_content=meta)
 
-    @tools.tool()
+    @tools.tool(live=False)
     def fl_focus_window(hwnd: int) -> dict:
         """Explicitly bring a specific FL window to the foreground (may interrupt the user)."""
         return window.activate(hwnd)
 
-    @tools.tool()
+    @tools.tool(live=False)
     def fl_ui_pointer(capture_id: str, action: str, x: int, y: int, end_x: int | None = None, end_y: int | None = None) -> dict:
         """Click/double_click/right_click/drag in the pixels of the latest FL capture. Only foreground input.
         Use the plugin picker, sample browser and playlist with visible coordinates. Recapture after every action.
         """
         return window.pointer(capture_id,action,x,y,end_x,end_y)
 
-    @tools.tool()
+    @tools.tool(live=False)
     def fl_ui_key(capture_id: str, shortcut: str) -> dict:
         """Send a shortcut to the captured foreground FL window; inspect changes afterwards."""
         return window.keys(capture_id,shortcut)
 
-    @tools.tool()
+    @tools.tool(live=False)
     def fl_ui_text(capture_id: str, text: str) -> dict:
         """Type printable Unicode into the captured foreground FL window. Use only a verified input field."""
         return window.text(capture_id,text)
 
-    @tools.tool()
+    @tools.tool(live=False)
     def fl_ui_file_path(capture_id: str, path: str) -> dict:
         """Type an existing music file path into an already focused FL open-file field; confirm separately.
         Supports audio samples, MIDI, saved FL presets and projects. Does not overwrite or silently import.
@@ -52,7 +52,7 @@ def register_window_tools(tools,bridge):
         target=existing(path,AUDIO_EXT|{".mid",".midi",".fst",".fxp",".flp"})
         return window.text(capture_id,str(target))
 
-    @tools.tool()
+    @tools.tool(live=False)
     def fl_place_pattern_clip(capture_id: str, pattern: int, x: int, y: int) -> dict:
         """Place the already-selected pattern at a verified visible Playlist grid location.
         Select a pattern, choose Draw mode and appropriate snap, capture Playlist, then supply pixel coordinates.
