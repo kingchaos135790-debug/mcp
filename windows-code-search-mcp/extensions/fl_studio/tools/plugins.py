@@ -6,6 +6,8 @@ does not support loading new plugins programmatically.
 
 from __future__ import annotations
 
+import math
+import time
 from typing import TYPE_CHECKING, Annotated
 
 from pydantic import Field
@@ -16,6 +18,57 @@ if TYPE_CHECKING:
 
 
 PluginSlot = Annotated[int, Field(strict=True, ge=-1)]
+
+
+def _read_parameter(bridge: FLStudioBridge, address: dict) -> tuple[str, float, str]:
+    result = bridge.send_command("plugins.getParamValue", address)
+    value = result.get("value")
+    name = result.get("name") or ""
+    display = result.get("value_string") or ""
+    if (
+        result.get("index") != address["param_index"]
+        or type(value) not in (int, float)
+        or not math.isfinite(value)
+        or not isinstance(name, str)
+        or not isinstance(display, str)
+    ):
+        raise RuntimeError("Invalid plugin parameter readback.")
+    return name, value, display.strip()
+
+
+def _set_parameter(bridge: FLStudioBridge, address: dict, value: float) -> str:
+    """Write once. FL can return the old display string in the same MIDI callback."""
+    name, initial, old_display = _read_parameter(bridge, address)
+    ack = bridge.send_command("plugins.setParamValue", {**address, "value": value})
+    label = name or f"#{address['param_index']}"
+    previous = None
+    try:
+        if (ack.get("name") or "") != name:
+            raise RuntimeError("Parameter changed during write.")
+        # Each read runs in a fresh controller callback under the original dispatch
+        # deadline. Give delayed VST labels a chance to catch up with the number.
+        for delay in (0, 0.03, 0.07):
+            if delay:
+                time.sleep(delay)
+            current, actual, display = _read_parameter(bridge, address)
+            if current != name:
+                raise RuntimeError("Parameter changed during readback.")
+            message = f"Parameter '{label}' read back as {actual:.4f} (normalized)"
+            if not math.isclose(actual, value, abs_tol=1e-5):
+                message += f", requested {value:.4f}"
+            # A delayed number can lag the label too. Require both to change
+            # unless the caller explicitly requested the value already present.
+            changed = actual != initial and display != old_display
+            unchanged = actual == initial == value
+            if display and previous == (actual, display) and (changed or unchanged):
+                return f"{message}. Display reads {display}."
+            previous = actual, display
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise RuntimeError(
+            "FL Studio acknowledged the write but verification failed. "
+            "Check fl_get_plugin_param_value before repeating the edit."
+        ) from exc
+    return f"{message}. Display unconfirmed. Check fl_get_plugin_param_value."
 
 
 def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None:
@@ -152,7 +205,8 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
         slot_index: PluginSlot = -1,
         use_global_index: bool = True
     ) -> str:
-        """Set the value of a plugin parameter.
+        """Set a plugin parameter once and read back its actual value.
+        The display text is included only when verified on subsequent reads.
 
         Args:
             param_index: Parameter index
@@ -161,17 +215,13 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
             slot_index: Effect slot index for mixer plugins (-1 for channel rack)
             use_global_index: Whether to use global channel indexing
         """
-        result = bridge.send_command("plugins.setParamValue", {
+        address = {
             "param_index": param_index,
-            "value": value,
             "plugin_index": plugin_index,
             "slot_index": slot_index,
             "use_global": use_global_index,
-        })
-
-        name = result.get("name", f"Parameter {param_index}")
-        new_value = result.get("value", value)
-        return f"Parameter '{name}' read back as {new_value:.4f} (normalized). Read fl_get_plugin_param_value for the updated display value."
+        }
+        return _set_parameter(bridge, address, value)
 
     @tools.tool()
     def fl_get_preset_count(

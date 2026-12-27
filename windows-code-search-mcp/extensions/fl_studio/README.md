@@ -21,6 +21,10 @@ Inspect the score after a timeout. Check `fl_get_piano_roll_info` for queued edi
 
 Read the full pattern with `fl_get_step_sequence` and `steps=null`. Supply one boolean per step to `fl_set_step_sequence`, or use `fl_set_grid_bit` to edit one step. For plugins, `slot_index=-1` selects a channel generator and nonnegative indices select mixer slots.
 
+`fl_set_plugin_param_value` writes once and checks the result on later controller calls. If the display remains unconfirmed, use `fl_get_plugin_param_value` to check it before repeating the edit.
+
+`fl_focus_window` waits up to 500 ms for the requested window to reach the foreground. Capture that window again before sending input.
+
 ## Music plugins and analysis
 
 - [Surge XT](https://github.com/surge-synthesizer/surge) (GPLv3) is an independent VST3 synthesizer, not a Python dependency. Install an official release (tested: 1.4.1), scan it in FL Plugin Manager, find it with `fl_get_installed_plugins`, load it using the plugin picker, then inspect/set its parameters with the normal plugin tools. For large plugin parameter lists, read the count and use `offset` and `max_params` (up to 50 per page). Do not vendor its source or binaries into this server.

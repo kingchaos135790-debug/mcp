@@ -21,6 +21,8 @@ from ..locking import current_dispatch
 FL_NAMES = {"fl64.exe", "fl64 (scaled).exe", "fl.exe"}
 MAX_AGE = 90
 MAX_SNAPSHOTS = 2
+FOCUS_TIMEOUT = 0.5
+FOCUS_POLL_INTERVAL = 0.02
 
 
 def identity(hwnd):
@@ -122,14 +124,35 @@ class FLWindow:
     def activate(self, hwnd):
         with desktop_gate(_cancelled()), native.physical_pixels():
             native.require_input()
-            identity(hwnd)
+            original = identity(hwnd)
             _check_cancel()
             if win32gui.IsIconic(hwnd):
                 win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-            win32gui.SetForegroundWindow(hwnd)
-            if win32gui.GetForegroundWindow() != hwnd:
-                raise RuntimeError("Windows refused foreground access; focus FL Studio manually")
-            return {"hwnd":hwnd, "foreground":True}
+                _check_cancel()
+                if identity(hwnd) != original:
+                    raise ValueError("Window changed during restore")
+
+            # A plugin may release the foreground asynchronously. Request it
+            # only once, then check the actual window even if Win32 reported failure.
+            request_error = None
+            try:
+                win32gui.SetForegroundWindow(hwnd)
+            except pywintypes.error as exc:
+                request_error = exc
+
+            deadline = time.monotonic() + FOCUS_TIMEOUT
+            while True:
+                _check_cancel()
+                if identity(hwnd) != original:
+                    raise ValueError("Window changed during activation")
+                if win32gui.GetForegroundWindow() == hwnd and not win32gui.IsIconic(hwnd):
+                    return {"hwnd": hwnd, "foreground": True}
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(
+                        "Could not confirm foreground access; focus FL Studio manually"
+                    ) from request_error
+                time.sleep(min(remaining, FOCUS_POLL_INTERVAL))
 
     def _require(self, key):
         s = self.snapshots.pop(key, None)
