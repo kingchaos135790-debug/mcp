@@ -1,6 +1,6 @@
 # FL Studio on Windows
 
-The `fl_studio` [toolset](../../README.md#toolsets) contains 61 `fl_*` tools. Browse them with `get_toolset` and `{"toolset":"fl_studio"}`. The gateway routes them with the usual optional `device_id`. Discovery works with FL Studio closed.
+The `fl_studio` [toolset](../../README.md#toolsets) contains 85 `fl_*` tools. Browse them with `get_toolset` and `{"toolset":"fl_studio"}`. The gateway routes them with the usual optional `device_id`. Discovery works with FL Studio closed.
 
 ## Setup on each music PC
 
@@ -20,6 +20,13 @@ Inspect the score after a timeout. Check `fl_get_piano_roll_info` for queued edi
 ## Step sequencer and plugins
 
 Read the full pattern with `fl_get_step_sequence` and `steps=null`. Supply one boolean per step to `fl_set_step_sequence`, or use `fl_set_grid_bit` to edit one step. For plugins, `slot_index=-1` selects a channel generator and nonnegative indices select mixer slots.
+
+## Music plugins and analysis
+
+- [Surge XT](https://github.com/surge-synthesizer/surge) (GPLv3) is an independent VST3 synthesizer, not a Python dependency. Install an official release (tested: 1.4.1), scan it in FL Plugin Manager, find it with `fl_get_installed_plugins`, load it using the plugin picker, then inspect/set its parameters with the normal plugin tools. For large plugin parameter lists, read the count and use `offset` and `max_params` (up to 50 per page). Do not vendor its source or binaries into this server.
+- [librosa 0.11.0](https://github.com/librosa/librosa/releases/tag/0.11.0) (ISC) runs in a separate virtual environment. Use `fl_get_audio_analysis_runtime` to check dependencies and `fl_get_audio_analysis` to analyze a local audio file. Set `FL_MCP_ANALYSIS_PYTHON` to the environment's executable (default: `E:\Software\Music\MCP analysis\venv\Scripts\python.exe`). Install the dependencies in `media/requirements.txt` with pip or uv in that environment.
+- `fl_get_installed_plugins` reads FL's scan database even when FL is closed. Set `FL_MCP_PLUGIN_DATABASE` for a non-default data folder. A catalog entry does not imply a valid license.
+- On this PC, Surge XT factory files are on E: under `E:\Software\Music\Surge XT\Factory Data`. Ten directory junctions preserve the original paths under `C:\ProgramData\Surge XT`. Its uninstaller and VST3 stay in the standard Windows folders. Recheck these junctions and data location after any Surge XT upgrade; the installer may recreate factory folders on C:.
 
 ## Source and tests
 

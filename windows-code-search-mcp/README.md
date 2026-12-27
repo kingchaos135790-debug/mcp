@@ -47,6 +47,27 @@ Core Windows and search tools stay directly available. Integrations share two MC
 
 Use `next_offset` as the next `offset` until it is null. Pages default to 20 entries and allow up to 25. Omit `arguments` for tools with no inputs. On the gateway, pass the same top-level `device_id` for discovery and execution. See [device permissions](DISTRIBUTED_MCP_SETUP.md).
 
+### Computer use
+
+Browse `get_toolset` with `{"toolset":"computer_use"}`. Run `Screenshot` via
+`call_toolset_tool` to get a PNG and capture ID, then run `Click` with
+`{"capture_id":"...","x":100,"y":200}` as its arguments. Coordinates are pixels in the
+returned image, not the original screen. IDs are single-use and expire after 90 seconds.
+Use `RunSteps` for up to 12 actions against one screenshot: click, type_text, key and wait.
+For example, the arguments to click a visible search box, type a query and submit:
+
+```json
+{"capture_id":"...", "steps":[{"action":"click","x":100,"y":200},
+  {"action":"type_text","text":"Surge XT"}, {"action":"key","shortcut":"ENTER"}]}
+```
+
+Coordinates must remain unchanged relative to the original screenshot. Input is restricted to
+the captured foreground window in a batch; changed targets or keyboard focus stop execution.
+The result reports partial progress and supplies a fresh screenshot when possible. Do not
+automatically retry blocked actions. Inspect unexpected dialogs before continuing.
+Use `InputStatus` to diagnose locked or inaccessible desktops. Minimized windows and secure
+desktops cannot be controlled, and Windows may reject higher-integrity targets.
+
 To add another integration, register `Toolset("name", "description", YourExtension())` inside the existing `ToolsetsExtension` in `server.py`. Each extension registers its tools on a private FastMCP server. Names may repeat across toolsets.
 
 ## Extending the server
@@ -59,6 +80,10 @@ everything in one monolithic file.
 - use `ServerContext` from `server_runtime.py` to access shared services like the search bridge, auto-indexer, desktop service, or analytics
 
 This keeps future features isolated from startup/shutdown wiring and avoids adding more global state.
+
+## Running tests
+
+From this directory, run `python tests/run_isolated.py` using the server virtual environment. Legacy test modules install global stubs, so the runner isolates them in separate processes.
 
 ## File editing tools
 

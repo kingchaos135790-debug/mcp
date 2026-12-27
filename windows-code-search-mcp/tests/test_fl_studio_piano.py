@@ -2,6 +2,7 @@
 
 from copy import copy
 import ctypes
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -271,9 +272,11 @@ class PianoRollTests(unittest.TestCase):
         with (
             patch("win32gui.GetForegroundWindow", return_value=111),
             patch("win32process.GetWindowThreadProcessId", return_value=(7, 8)),
-            patch("win32api.GetAsyncKeyState", return_value=0),
+            patch.object(trigger.native, "physical_pixels", return_value=nullcontext()),
+            patch.object(trigger.native, "require_input"),
+            patch.object(trigger.native, "_key_state", return_value=0),
             patch.object(trigger.psutil, "Process") as process,
-            patch.object(ctypes.windll.user32, "SendInput", return_value=6) as send,
+            patch.object(trigger.native, "_send_input", return_value=6) as send,
         ):
             process.return_value.exe.return_value = "other.exe"
             self.assertIsNotNone(trigger.send_shortcut(8))
@@ -283,7 +286,7 @@ class PianoRollTests(unittest.TestCase):
             self.assertIsNone(trigger.send_shortcut(8))
             count, events, size = send.call_args.args
             self.assertEqual((count, size), (6, 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28))
-            self.assertEqual([x.payload.keyboard.flags for x in events], [0, 0, 0, 2, 2, 2])
+            self.assertEqual([x.ki.flags for x in events], [0, 0, 0, 2, 2, 2])
 
 
 if __name__ == "__main__":

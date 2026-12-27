@@ -107,6 +107,10 @@ def dispatch_command(action: str, params: dict) -> dict:
             raise ValueError("Focus the intended Piano roll before editing.")
         return {"target": _sync_target()}
 
+    if action.startswith("project."):
+        import fl_mcp_project
+        return fl_mcp_project.dispatch(action, params)
+
     # Transport commands
     if action == "transport.start":
         return fl_mcp_session.handle_transport_start()

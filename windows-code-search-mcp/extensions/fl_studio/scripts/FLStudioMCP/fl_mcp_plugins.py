@@ -62,6 +62,11 @@ def handle_plugins_get_params(params: dict) -> dict:
     slot_index = _slot_index(params)
     use_global = params.get("use_global", True)
     max_params = params.get("max_params", 50)
+    offset = params.get("offset", 0)
+    if type(max_params) is not int or not 1 <= max_params <= 50:
+        raise ValueError("max_params must be between 1 and 50")
+    if type(offset) is not int or offset < 0:
+        raise ValueError("offset must be a nonnegative integer")
 
     if slot_index >= 0:
         param_count = plugins.getParamCount(index, slot_index, True)
@@ -69,7 +74,7 @@ def handle_plugins_get_params(params: dict) -> dict:
         param_count = plugins.getParamCount(index, -1, use_global)
 
     param_list = []
-    for i in range(min(param_count, max_params)):
+    for i in range(offset, min(param_count, offset + max_params)):
         try:
             if slot_index >= 0:
                 name = plugins.getParamName(i, index, slot_index, True)

@@ -92,21 +92,25 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
         index: int,
         slot_index: PluginSlot = -1,
         use_global_index: bool = True,
-        max_params: int = 50
+        max_params: Annotated[int, Field(strict=True, ge=1, le=50)] = 50,
+        offset: Annotated[int, Field(strict=True, ge=0)] = 0,
     ) -> list[dict]:
-        """Get all parameters of a plugin with their current values.
+        """Read a page of plugin parameters and values. Use fl_get_plugin_param_count
+        and advance offset by max_params to inspect large synths like Surge XT.
 
         Args:
             index: Channel index (global) or mixer track index
             slot_index: Effect slot index for mixer plugins (-1 for channel rack)
             use_global_index: Whether to use global channel indexing
-            max_params: Maximum number of parameters to return (default 50)
+            max_params: Page size, 1-50 (default 50)
+            offset: Starting parameter index (default 0)
         """
         result = bridge.send_command("plugins.getParams", {
             "index": index,
             "slot_index": slot_index,
             "use_global": use_global_index,
             "max_params": max_params,
+            "offset": offset,
         })
 
         return result.get("params", [])
@@ -167,8 +171,7 @@ def register_plugin_tools(tools: FLToolRegistry, bridge: FLStudioBridge) -> None
 
         name = result.get("name", f"Parameter {param_index}")
         new_value = result.get("value", value)
-        value_str = result.get("value_string", "")
-        return f"Parameter '{name}' set to {new_value:.4f} ({value_str})"
+        return f"Parameter '{name}' read back as {new_value:.4f} (normalized). Read fl_get_plugin_param_value for the updated display value."
 
     @tools.tool()
     def fl_get_preset_count(

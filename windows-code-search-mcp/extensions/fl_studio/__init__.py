@@ -26,6 +26,11 @@ class FLStudioExtension:
         from .tools.plugins import register_plugin_tools
         from .tools.transport import register_transport_tools
 
+        from .tools.catalog import register_catalog_tools
+        from .tools.media import register_media_tools
+        from .tools.project import register_project_tools
+        from .tools.window import register_window_tools
+
         bridge = self.bridge or FLStudioBridge()
         tools = FLToolRegistry(mcp)
 
@@ -48,6 +53,11 @@ class FLStudioExtension:
         register_plugin_tools(tools, bridge)
         register_arrangement_tools(tools, bridge)
         register_piano_roll_tools(tools, bridge)
+        media_tools = FLToolRegistry(mcp)
+        register_media_tools(media_tools)
+        register_catalog_tools(media_tools, bridge.hardware.parents[2])
+        register_project_tools(tools, bridge)
+        register_window_tools(tools, bridge)
 
     async def start(self, context: ServerContext) -> None:
         pass

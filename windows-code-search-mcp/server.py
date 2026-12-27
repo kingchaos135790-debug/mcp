@@ -157,6 +157,7 @@ def create_server_app(host: str, port: int):
     from server_extensions import FileEditExtension, SearchExtension, WindowsDesktopExtension, WorkspaceSummaryExtension
 
     from extensions.code_context import CodeContextExtension
+    from extensions.computer_use import ComputerUseExtension
     from extensions.fl_studio import FLStudioExtension
     from extensions.toolsets import Toolset, ToolsetsExtension
 
@@ -173,6 +174,11 @@ def create_server_app(host: str, port: int):
                 "fl_studio",
                 "FL Studio transport, mixer, channels, plugins, patterns, playlist and Piano roll.",
                 FLStudioExtension(),
+            ),
+            Toolset(
+                "computer_use",
+                "Visible desktop screenshots, guarded clicks, multi-step keyboard and mouse input.",
+                ComputerUseExtension(),
             ),
         ),
     ]
