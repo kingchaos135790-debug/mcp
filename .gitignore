@@ -24,3 +24,7 @@ windows-code-search-mcp/managed-repositories.json.bak-*
 
 # Machine-local indexing safety policy
 windows-code-search-mcp/index-memory-policy.json
+
+# Machine-local disk diagnostics, downloaded tools and reports
+/diagnostics/disk-tools/
+/diagnostics/run_online_disk_scan_20261031.ps1
