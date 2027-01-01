@@ -59,7 +59,7 @@ class FLToolRegistry:
     def tool(self, *, live=True):
         def register(fn):
             readonly = fn.__name__.startswith(("fl_get_", "fl_is_")) or fn.__name__ in {
-                "fl_connection_status", "fl_connect",
+                "fl_connection_status", "fl_connect", "fl_validate_alignment",
             }
 
             starts_apps = live and self.startup is not None

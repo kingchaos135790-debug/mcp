@@ -126,7 +126,7 @@ class FLStudioTests(unittest.IsolatedAsyncioTestCase):
                 return (await client.call_tool("get_toolset", {"toolset": "fl_studio", **kwargs})).structured_content
 
             root = await client.call_tool("get_toolset", {})
-            self.assertEqual(root.structured_content["toolsets"][0]["tool_count"], 85)
+            self.assertEqual(root.structured_content["toolsets"][0]["tool_count"], 89)
             names = []
             offset = 0
             while offset is not None:

@@ -24,6 +24,7 @@ class FLStudioExtension:
         from .tools.channels import register_channel_tools
         from .tools.mixer import register_mixer_tools
         from .tools.piano_roll import register_piano_roll_tools
+        from .tools.playlist import register_playlist_tools
         from .tools.plugins import register_plugin_tools
         from .tools.transport import register_transport_tools
 
@@ -58,6 +59,7 @@ class FLStudioExtension:
         register_mixer_tools(tools, bridge)
         register_plugin_tools(tools, bridge)
         register_arrangement_tools(tools, bridge)
+        register_playlist_tools(tools)
         register_piano_roll_tools(tools, bridge)
         media_tools = FLToolRegistry(mcp)
         register_media_tools(media_tools)

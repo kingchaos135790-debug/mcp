@@ -1,6 +1,32 @@
 # FL Studio on Windows
 
-The `fl_studio` [toolset](../../README.md#toolsets) contains 85 `fl_*` tools. Browse them with `get_toolset` and `{"toolset":"fl_studio"}`. The gateway routes them with the usual optional `device_id`. Discovery works with FL Studio closed.
+The `fl_studio` [toolset](../../README.md#toolsets) contains 89 `fl_*` tools. Browse them with `get_toolset` and `{"toolset":"fl_studio"}`. The gateway routes them with the usual optional `device_id`. Discovery works with FL Studio closed.
+
+## Saved Playlist alignment
+
+These four tools read an absolute local `.flp` path without starting FL Studio. Save first.
+Supported files are FL 26.2 projects with 88-byte clip records up to 256 MiB.
+Ticks start at zero, clip ends are exclusive, arrangements start at zero and tracks start at one.
+
+1. Use `fl_get_time_markers` for the section tick and PPQ (ticks per quarter note).
+2. Use `fl_get_playlist_clips` with `query` or `track` to find clip IDs and edges.
+   Read IDs again after a save. Check that both reads have the same `sha256`.
+3. Call `fl_validate_alignment` with `clip_id` and a unique `marker` or `expected_tick`.
+   Add `previous_clip_id` and `next_clip_id` for exact joins across lanes, `grid_ticks`
+   for both edges, `require_first_note` for a MIDI onset and `silent_track` for an old layer.
+   A positive start delta means late. Grid checks alone can miss a whole beat.
+4. Call `fl_move_clip_to_tick` with `path`, `clip_id`, `target_tick`, `expected_start_tick`,
+   `expected_sha256` and a new sibling `output_path` on a hard-link capable drive.
+   It verifies the copy before publishing it. Recheck both joins on the copy before opening it.
+
+Moves preserve trims, duration, MIDI and other layers. Overlaps on one track and concurrent
+copies of the same source are flagged even when intentional. Checks cover saved positions,
+excluding synth latency, muted state, audio silence and inferred MIDI loops.
+
+For the optional local regression, set `FL_ALIGNMENT_PROJECT_DIR` to the directory containing
+the three reference projects ending in ` v10.flp`, ` v11.flp` and ` v12.flp`.
+Run `python -m unittest discover -s tests -p "test_fl_studio_playlist*.py"` from
+`windows-code-search-mcp`. All test moves use temporary copies.
 
 ## Setup on each music PC
 
